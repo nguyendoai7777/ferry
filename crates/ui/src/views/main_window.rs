@@ -26,6 +26,7 @@ use materiant::gpui_kit::{
     KeyDownEvent, PathPromptOptions, Render, SharedString, Subscription, Task, WeakEntity, Window, WindowBounds, div,
     px,
 };
+use materiant::list::VirtualListHandle;
 use materiant::theme::ActiveTheme;
 use materiant::toast::{Toast, ToastKind, ToastSpec, ToastViewport};
 use materiant::window::DragRegionExt;
@@ -182,6 +183,8 @@ pub struct MainWindow {
     /// Đang Lùi: đổi trang không ghi trang đang rời vào lịch sử.
     going_back: bool,
     focus: FocusHandle,
+    /// Cuộn của hàng đợi — giữ ở view để đọc vị trí cuộn cho dòng lô dính (`queue_list::sticky_header`).
+    queue_scroll: VirtualListHandle,
     /// `req` của `AddFiles` đang chờ trả lời.
     sending: Option<u64>,
     /// Thư mục đích đang gửi (nhớ khi daemon nhận).
@@ -217,6 +220,7 @@ impl MainWindow {
             history: Vec::new(),
             going_back: false,
             focus,
+            queue_scroll: VirtualListHandle::new(),
             sending: None,
             sending_dest: None,
             window_title: SharedString::default(),
@@ -822,6 +826,7 @@ impl MainWindow {
                     queue_list::build_rows(&i18n, snap, dev, &self.expanded)
                 };
                 let empty = rows.is_empty();
+                let queue_scroll = self.queue_scroll.clone();
                 let w = weak.clone();
                 let w_all = weak.clone();
                 let on_command: Rc<dyn Fn(RowCommand, &mut Window, &mut materiant::gpui_kit::App)> =
@@ -877,7 +882,7 @@ impl MainWindow {
                         div()
                             .flex_1()
                             .min_h(px(0.))
-                            .child(queue_list(Rc::new(rows), i18n.clone(), on_command))
+                            .child(queue_list(Rc::new(rows), i18n.clone(), &queue_scroll, on_command))
                             .into_any_element()
                     })
                     .into_any_element()
