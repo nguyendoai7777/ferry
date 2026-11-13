@@ -175,7 +175,12 @@ pub(super) fn clear() -> Result<(), String> {
     let Some(Ok(o)) = OWNER.get() else { return Ok(()) };
     let had = o.data.lock().unwrap_or_else(|p| p.into_inner()).take().is_some();
     if had {
-        let now = o.conn.get_selection_owner(o.atoms.clipboard).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+        let now = o
+            .conn
+            .get_selection_owner(o.atoms.clipboard)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
         if now.owner == o.window {
             o.conn.set_selection_owner(NONE, o.atoms.clipboard, CURRENT_TIME).map_err(|e| e.to_string())?;
             o.conn.flush().map_err(|e| e.to_string())?;

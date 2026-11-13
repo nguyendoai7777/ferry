@@ -92,7 +92,7 @@ Thử không cần điện thoại thật: PROTOCOL mục 7 (emulator + `adb for
   `ipc::Endpoint::daemon` tự rơi về `<tmp>/ferry-<băm>/daemon.sock` khi đường dẫn quá 100 byte — đừng gỡ.
 - **Khay Linux là SNI tự viết** (`platform/linux/sni.rs`, bê từ fastcast, gd1_07): `zbus` chạy trên runtime engine,
   không GTK / `tray-icon`. GNOME cần extension AppIndicator (`ubuntu-appindicators`); thiếu host thì chỉ log, mở cửa sổ
-  bằng cách chạy `ferry` lần nữa. Icon khay Linux gần trắng vì thanh GNOME tối; Windows cũng trắng (13/11/2026), riêng thanh tác vụ sáng (`SystemUsesLightTheme`) thì xám đậm — `tray::taskbar_is_light`.
+  bằng cách chạy `ferry` lần nữa. Icon khay Linux gần trắng vì thanh GNOME tối; Windows cũng trắng nhưng đặc một màu, không cánh nhạt / tô tiến độ (`Palette::flat`, 13/11/2026), thanh tác vụ sáng (`SystemUsesLightTheme`) thì xám đậm — `tray::taskbar_is_light`.
 - **Engine một task** (`daemon/src/engine.rs`, gd1_07): mọi trạng thái (thiết bị, runner, UI nghe) xử lý tuần tự trong một
   `select!`; việc chậm (ghép, `plan_batch`, dọn sau quên) chạy task con / `spawn_blocking` rồi trả `Internal` — đừng
   `await` mạng trong vòng chính. Đẩy ra UI chỉ qua `Outbox::push`; `Snapshot` có trần mục (`QUEUED_IN_SNAPSHOT`,

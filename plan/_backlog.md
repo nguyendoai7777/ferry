@@ -16,7 +16,7 @@ ngay, không vào đây). Có task thì trỏ tới tệp task, đừng chép l�
 - **Keychain macOS hỏi quyền sau khi cập nhật bản chưa ký** (gd1_06 mục 10) — lý do: cần chứng chỉ ký (trả phí, D-21).
 - **gd1_07 C5 `[owner-qa]` — icon khay trên nền sáng / tối cả 3 OS** — lý do: cần mắt chủ dự án + máy Windows / macOS (KDE
   nền sáng). Icon Linux gần trắng (`#f2f2f2`) có thể mất trên thanh sáng; Windows xanh + chấm cam; macOS template. Xem 3
-  trạng thái Rảnh / Đang gửi / Cần chú ý. Icon khay đã là máy bay giấy (11/11/2026), đặc một màu, đang gửi vẽ như rảnh — phần trăm ở tooltip (13/11/2026, bỏ tô tiến độ).
+  trạng thái Rảnh / Đang gửi / Cần chú ý. Icon khay đã là máy bay giấy (11/11/2026), đang gửi = đậm dần đuôi ⇒ mũi.
 - **gd1_07 C4 trên macOS** — đo `footprint -p <pid>` lúc rảnh (mốc gd1_01 ≈ 10 MB); Linux đã đo: RssAnon 1,9 MB, 0 CPU.
 - **gd1_12 C2 `[owner-qa]` — bật "Khởi động cùng hệ thống" rồi đăng nhập lại ⇒ có khay** — lý do: cần đăng xuất / đăng
   nhập máy thật (Windows / macOS / GNOME). Bản debug ghi mục `ferry.dev`; bản cài ghi `ferry`. Tắt lại ⇒ mục bị gỡ.
