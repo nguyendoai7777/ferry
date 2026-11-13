@@ -36,7 +36,7 @@ x11rb = { version = "0.13", default-features = false }
 tray-icon = { version = "0.26", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 # `CF_HDROP` + `Preferred DropEffect` (W-10). BSL-1.0.
 clipboard-win = "5.4"
 

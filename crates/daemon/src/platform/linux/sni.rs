@@ -16,7 +16,7 @@ use zbus::zvariant::{OwnedObjectPath, Structure, Value};
 
 use super::Waker;
 use crate::daemon::Event;
-use crate::tray::{self, LINUX, MenuEntry};
+use crate::tray::{self, MenuEntry, WHITE};
 use crate::tray_state::{TrayMode, TrayStatus};
 
 const ITEM_PATH: &str = "/StatusNotifierItem";
@@ -182,7 +182,7 @@ impl Item {
     #[zbus(property)]
     fn icon_pixmap(&self) -> Pixmaps {
         let mode = lock(&self.shared).mode;
-        SIZES.iter().map(|&s| (s as i32, s as i32, argb(&tray::icon_rgba(s, mode, LINUX)))).collect()
+        SIZES.iter().map(|&s| (s as i32, s as i32, argb(&tray::icon_rgba(s, mode, WHITE)))).collect()
     }
 
     /// `false`: nhấn trái gọi `Activate` (mở cửa sổ), nhấn phải host mở `Menu`.

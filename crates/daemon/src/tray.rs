@@ -4,8 +4,8 @@
 //! Ba trạng thái: rảnh = máy bay giấy (cùng dáng icon app, `packaging/icons/gen-icons.mjs`): cánh trên + sống gấp đậm, cánh
 //! dưới nhạt, các mặt gấp cách nhau một khe trong suốt; đang gửi = máy bay mờ, phần đã gửi đậm dần từ đuôi lên mũi theo
 //! phần tư (≥ một phần tư); cần chú ý (cần ghép lại / hết chỗ) = chấm tròn góc dưới phải, cắt một vòng trong suốt quanh chấm.
-//! macOS ảnh template (đen + alpha, OS tự đổi theo thanh menu sáng / tối); Windows xanh của icon app, chấm cam; Linux gần
-//! trắng (thanh trên GNOME luôn tối), chấm cam.
+//! macOS ảnh template (đen + alpha, OS tự đổi theo thanh menu sáng / tối); Windows gần trắng như Linux (13/11/2026), xám đậm
+//! khi thanh tác vụ sáng; Linux gần trắng (thanh trên GNOME luôn tối); chấm cam.
 
 use ferry_core::i18n::I18n;
 
@@ -83,10 +83,37 @@ pub struct Palette {
 /// Template macOS: một màu, OS tô lại.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const TEMPLATE: Palette = Palette { frame: [0, 0, 0], badge: [0, 0, 0] };
+/// Gần trắng, chấm cam: thanh trên GNOME (luôn tối) và thanh tác vụ Windows tối (mặc định Windows 10 / 11).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub const WHITE: Palette = Palette { frame: [0xf2, 0xf2, 0xf2], badge: [0xff, 0x9a, 0x1f] };
+/// Thanh tác vụ Windows sáng (`SystemUsesLightTheme = 1`): trắng sẽ chìm ⇒ xám đậm, chấm cam đậm hơn.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const WINDOWS: Palette = Palette { frame: [0x4d, 0x6b, 0xfe], badge: [0xf0, 0x8a, 0x00] };
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const LINUX: Palette = Palette { frame: [0xf2, 0xf2, 0xf2], badge: [0xff, 0x9a, 0x1f] };
+pub const DARK: Palette = Palette { frame: [0x26, 0x26, 0x26], badge: [0xe0, 0x7a, 0x00] };
+
+/// Thanh tác vụ Windows đang sáng (Cài đặt → Cá nhân hoá → Màu → "chế độ Windows" sáng). Đọc mỗi lần đổi icon, không theo
+/// dõi registry: đổi chế độ thì icon theo ở lần đổi trạng thái kế.
+#[cfg(windows)]
+pub fn taskbar_is_light() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (key, value) =
+        (wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), wide("SystemUsesLightTheme"));
+    let mut data: u32 = 0;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    // SAFETY: chuỗi kết thúc NUL sống tới hết lời gọi; `data` / `len` đúng cỡ DWORD.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut data).cast(),
+            &raw mut len,
+        )
+    };
+    r == 0 && data == 1
+}
 
 /// Các mặt gấp của máy bay trong lưới 48 (mũi phải-trên), thứ tự vẽ: cánh trên, cánh dưới, sống gấp — cùng toạ độ với icon
 /// app. Mặt vẽ sau khoét mặt vẽ trước một khe. Kèm độ đậm (alpha) của mặt.
@@ -214,7 +241,7 @@ mod native {
         #[cfg(target_os = "macos")]
         let palette = TEMPLATE;
         #[cfg(not(target_os = "macos"))]
-        let palette = WINDOWS;
+        let palette = if taskbar_is_light() { DARK } else { WHITE };
         Icon::from_rgba(icon_rgba(SIZE, mode, palette), SIZE, SIZE).expect("valid icon size")
     }
 
@@ -388,10 +415,10 @@ mod tests {
     #[test]
     fn attention_draws_a_badge_in_the_badge_color() {
         let n = 32usize;
-        let rgba = icon_rgba(n as u32, TrayMode::Attention, WINDOWS);
-        let orange = rgba.chunks(4).filter(|c| c[3] > 200 && c[..3] == WINDOWS.badge).count();
+        let rgba = icon_rgba(n as u32, TrayMode::Attention, WHITE);
+        let orange = rgba.chunks(4).filter(|c| c[3] > 200 && c[..3] == WHITE.badge).count();
         assert!(orange > 10, "{orange}");
-        let idle = icon_rgba(n as u32, TrayMode::Idle, WINDOWS);
+        let idle = icon_rgba(n as u32, TrayMode::Idle, WHITE);
         assert_ne!(rgba, idle);
         // Chấm ở góc dưới phải, góc trên phải (mũi máy bay) không đổi.
         assert_eq!(alpha(&rgba, n, n - 3, n - 3), 255);
