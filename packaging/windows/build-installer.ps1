@@ -33,9 +33,12 @@ function Find-Makensis {
     if ($onPath) { return $onPath.Source }
     # Worktree nằm ở `.claude/worktrees/…`: tìm theo checkout chính của repo (`<…>/ferry/.git`), không theo thư mục đang đứng.
     $main = git -C $repo rev-parse --path-format=absolute --git-common-dir 2>$null
+    # NSIS portable: trong `<gốc workspace>/tools/nsis` hoặc cạnh gốc workspace (`xdesktop/../tools/nsis` — chỗ fastcast và groove tìm).
     $known = @(
         (Join-Path $repo '../tools/nsis/makensis.exe'),
+        (Join-Path $repo '../../tools/nsis/makensis.exe'),
         $(if ($main) { Join-Path $main '../../tools/nsis/makensis.exe' }),
+        $(if ($main) { Join-Path $main '../../../tools/nsis/makensis.exe' }),
         (Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'),
         (Join-Path $env:ProgramFiles 'NSIS/makensis.exe')
     )
