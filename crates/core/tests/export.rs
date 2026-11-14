@@ -170,7 +170,7 @@ async fn stale_sessions_are_cleaned() {
     let old = tmp.path().join("old");
     std::fs::create_dir_all(&old).unwrap();
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
-    std::fs::File::open(&old).unwrap().set_modified(past).unwrap();
+    open_dir_for_times(&old).set_modified(past).unwrap();
     let fresh = tmp.path().join("fresh");
     std::fs::create_dir_all(&fresh).unwrap();
     export::clean_stale(tmp.path(), export::KEEP_FOR);
@@ -188,4 +188,17 @@ fn walk(dir: &Path) -> Vec<String> {
         out.push(p.to_string_lossy().into_owned());
     }
     out
+}
+
+/// Mở thư mục để đổi giờ sửa. Windows: `File::open` thư mục bị từ chối (cần `FILE_FLAG_BACKUP_SEMANTICS`) và đổi giờ cần
+/// quyền ghi; Unix mở đọc là đủ.
+fn open_dir_for_times(path: &std::path::Path) -> std::fs::File {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).unwrap()
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open(path).unwrap()
 }

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 fn read(rel: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // Checkout Windows (`core.autocrlf`) có CRLF ⇒ chuẩn hoá để các mẫu nhiều dòng khớp mọi OS.
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 #[test]
