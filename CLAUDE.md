@@ -48,7 +48,8 @@ chỉ mở vài lần.
   (§2.6). Qua i18n `vi` + `en`, viết hoa chữ cái đầu (D-13).
 - **Rảnh không giữ CPU**: không vòng lặp bận, không poll dày; mDNS và đồng hồ backoff là nguồn đánh thức.
 - Phụ thuộc dự kiến (soát `cargo deny` khi thêm): `tokio`, `reqwest` (`default-features = false`, không TLS), `mdns-sd`,
-  `keyring`, `rusqlite` (bundled), `notify`, `uuid`, `serde`; khay `tray-icon` như fastcast (Linux: SNI tự viết của fastcast).
+  `keyring`, `rusqlite` (bundled), `uuid`, `serde`; khay `tray-icon` như fastcast (Linux: SNI tự viết của fastcast), thông báo
+  hệ thống `notify-rust` (không phải crate `notify` — ferry không tự theo dõi thay đổi tệp).
 
 ## Lệnh
 
