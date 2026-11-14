@@ -174,7 +174,7 @@ pub enum PhoneOp {
     /// [`Outcome::Firewall`]; xong ⇒ daemon dò mDNS lại và bỏ [`Snapshot::mdns_firewall`].
     AllowMdnsFirewall,
     /// Quét LAN dự phòng (`PROTOCOL.md` 6.2): `GET /info` tới subnet IPv4 của PC, máy trả lời vào danh sách như nhập tay.
-    /// Màn Thêm điện thoại gửi lúc mở rồi định kỳ khi danh sách trống. Đang quét ⇒ chờ chung lượt đó; vừa quét xong (<
+    /// Màn Thêm điện thoại gửi lúc mở rồi định kỳ suốt bước chọn máy. Đang quét ⇒ chờ chung lượt đó; vừa quét xong (<
     /// [`SCAN_MIN_INTERVAL_SECS`]) ⇒ trả ngay. Trả [`Outcome::Scanned`].
     ScanLan,
     /// Nút "Kết nối lại" của máy đã ghép chưa `Online`: thử `info` kèm token ngay + một lượt quét LAN ngay (không chờ
@@ -184,7 +184,8 @@ pub enum PhoneOp {
 }
 
 /// Hai lượt quét LAN cách nhau ít nhất chừng này giây (nhiều cửa sổ / lệnh dồn không làm quét dày).
-pub const SCAN_MIN_INTERVAL_SECS: u64 = 10;
+/// Lượt /24 mất ~1,2 s; 3 s đủ thưa mà vẫn theo kịp nhịp 4 s của màn Thêm điện thoại (14/11/2026, trước 10 s).
+pub const SCAN_MIN_INTERVAL_SECS: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase")]

@@ -182,7 +182,7 @@ từng tệp. Mỗi tệp vẫn là một mục riêng với máy trạng thái 
      ở subnet khác mà PC nối thẳng được (qua router) đổi IP do DHCP vẫn tìm lại được.
   Bỏ loopback / link-local `169.254/16` / IP của PC; tối đa 2048 host một lượt; nối TCP trước (hết giờ 600 ms), cổng mở mới
   gửi HTTP; tối đa 128 kết nối cùng lúc. Khi nào chạy:
-  - màn Thêm điện thoại (§4 mục 4) đang mở: lúc mở màn rồi 15 s một lần khi danh sách còn trống, cả hai dải;
+  - màn Thêm điện thoại (§4 mục 4) đang mở: lúc mở màn rồi 4 s một lần suốt bước chọn máy (kể cả khi đã thấy máy khác), cả hai dải — mạng hay làm rơi multicast từ WiFi sang dây (gặp 14/11/2026: router nhà, PC cắm dây, mDNS im) thì đây là đường dò chính, điện thoại vừa bật nhận phải hiện trong vài giây;
   - máy đã ghép nối hỏng ở mọi địa chỉ đã biết (Offline): chỉ dải 2 của máy đó, tối đa 5 phút một lần.
   Không quét nền gì khác. IPv6 không quét (/64 quá rộng) — địa chỉ IPv6 lấy từ `info.addresses`. Điện thoại không cần
   làm gì thêm.

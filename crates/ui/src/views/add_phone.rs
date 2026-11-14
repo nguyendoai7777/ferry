@@ -38,8 +38,9 @@ use materiant::toast::{Toast, ToastKind, ToastSpec};
 /// thêm cũng không thấy, kể cả sau khi đã mở tường lửa).
 pub const SLOW_SEARCH: Duration = Duration::from_secs(20);
 /// Còn ở bước chọn máy ⇒ quét LAN dự phòng lại sau chừng này kể từ lượt trước xong (`PROTOCOL.md` 6.2), kể cả khi đã thấy
-/// máy khác (thêm điện thoại thứ hai) — mDNS bị mạng chặn vẫn thấy điện thoại vừa bật nhận; không dày hơn để "rảnh không giữ CPU".
-pub const RESCAN_EVERY: Duration = Duration::from_secs(15);
+/// máy khác (thêm điện thoại thứ hai) — mDNS bị mạng chặn vẫn thấy điện thoại vừa bật nhận trong vài giây (14/11/2026: 15 s ⇒
+/// người dùng đã chép IP từ điện thoại trước lượt kế). Chỉ chạy lúc màn này mở nên không trái "rảnh không giữ CPU".
+pub const RESCAN_EVERY: Duration = Duration::from_secs(4);
 
 /// Số chữ số PIN (PROTOCOL 6.3).
 pub const PIN_LEN: usize = 6;
