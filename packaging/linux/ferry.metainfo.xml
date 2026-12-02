@@ -9,7 +9,7 @@
   <summary>Send files and folders to your phone over WiFi</summary>
   <summary xml:lang="vi">Gửi tệp và thư mục sang điện thoại qua WiFi</summary>
   <developer id="com.sandtechs">
-    <name>z0 team, sandtechs jsc.</name>
+    <name>Sandtechs</name>
   </developer>
   <description>
     <p>Ferry sits in the tray and sends files and folders from your computer to your phone over your home WiFi. Drop them in and they flow to the phone; if the connection drops, sending continues from where it stopped.</p>

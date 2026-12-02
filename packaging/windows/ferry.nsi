@@ -23,7 +23,7 @@ RequestExecutionLevel admin
 
 !define APP_NAME "Ferry"
 ; D-21: nhà phát hành, trang chủ chung mọi app.
-!define PUBLISHER "z0 team, sandtechs jsc."
+!define PUBLISHER "Sandtechs"
 !define HOMEPAGE "https://sandtechs.com"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ferry"
 !define UNINST_EXE "uninstall.exe"
