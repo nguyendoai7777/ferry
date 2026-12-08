@@ -11,6 +11,7 @@
 
 pub mod backoff;
 pub mod batch;
+pub mod fail;
 pub mod state;
 pub mod store;
 

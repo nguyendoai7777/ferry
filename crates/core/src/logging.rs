@@ -12,6 +12,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{Level, Log, Metadata, Record};
 
+/// Thân lỗi HTTP của điện thoại. Lỗi khiến mục Failed (`400 403 413 415`) ghi mức info — thiếu lý do điện thoại đưa thì
+/// không biết vì sao (08/12/2026: `403 Cannot write to storage` bị báo nhầm "tên thư mục"); còn lại mức debug.
+pub fn phone_error(path: &str, status: u16, body: &[u8]) {
+    let level = if matches!(status, 400 | 403 | 413 | 415) { Level::Info } else { Level::Debug };
+    log::log!(level, "phone {path} {status}: {}", String::from_utf8_lossy(body).trim());
+}
+
 pub const ROTATE_BYTES: u64 = 1 << 20;
 /// Mức log: `debug | info | warn | error`, mặc định `info`.
 pub const LEVEL_VAR: &str = "FERRY_LOG";

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use ferry_core::device::DeviceState;
 use ferry_core::i18n::I18n;
 use ferry_core::ipc::{Action, DeviceView, Snapshot};
-use ferry_core::queue::state::{DownloadFailReason, DownloadState, FailReason, PauseReason, UploadState};
+use ferry_core::queue::state::{DownloadFailReason, DownloadState, PauseReason, UploadState};
 use ferry_core::queue::store::{DownloadItem, UploadItem};
 use ferry_core::queue::{BatchId, ItemId};
 use materiant::button::{Button, IconButton, Size};
@@ -96,16 +96,8 @@ pub fn item_status(i18n: &I18n, item: &UploadItem, device: DeviceState) -> (Stri
         UploadState::Skipped => (i18n.t("state.skipped").to_owned(), Tone::Muted),
         UploadState::Cancelled => (i18n.t("state.cancelled").to_owned(), Tone::Muted),
         UploadState::Failed { reason } => {
-            let key = match reason {
-                FailReason::Unsupported => "state.failed_unsupported",
-                FailReason::Forbidden => "state.failed_forbidden",
-                FailReason::TooLarge => "state.failed_too_large",
-                FailReason::BadRequest => "state.failed_bad_request",
-                FailReason::SourceChanged => "state.failed_source_changed",
-                FailReason::SourceMissing => "state.failed_source_missing",
-                FailReason::Declined => "state.failed_declined",
-            };
-            (i18n.t(key).to_owned(), Tone::Danger)
+            let key = reason.i18n_key();
+            (i18n.t(&key).to_owned(), Tone::Danger)
         }
     }
 }
@@ -571,6 +563,7 @@ fn render_row(
 mod tests {
     use ferry_core::device::DeviceId;
     use ferry_core::ipc::{BatchView, ItemProgress};
+    use ferry_core::queue::state::FailReason;
     use ferry_core::queue::store::{BatchInfo, BatchProgress};
 
     use ferry_core::i18n::Language;

@@ -3,7 +3,7 @@
   "crates/core/src/device.rs": 554,
   "crates/core/src/export.rs": 502,
   "crates/core/src/ipc.rs": 964,
-  "crates/core/src/queue/state.rs": 555,
+  "crates/core/src/queue/state.rs": 540,
   "crates/core/src/queue/store.rs": 686,
   "crates/core/src/transfer/upload.rs": 792,
   "crates/core/tests/fake_phone/mod.rs": 1381,
@@ -12,5 +12,5 @@
   "crates/ui/src/views/main_window.rs": 993,
   "crates/ui/src/views/phone_browser/edit.rs": 638,
   "crates/ui/src/views/phone_browser/mod.rs": 767,
-  "crates/ui/src/views/queue_list.rs": 568
+  "crates/ui/src/views/queue_list.rs": 561
 }

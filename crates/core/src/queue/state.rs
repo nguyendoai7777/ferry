@@ -33,25 +33,7 @@ pub enum PauseReason {
     User,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FailReason {
-    /// `415`: app điện thoại không nhận loại tệp này (§6.6).
-    Unsupported,
-    /// `403`: điện thoại không cho ghi vào thư mục đích (vùng cấm, app thiếu quyền bộ nhớ — §6.11). Trước 08/12/2026 gộp
-    /// nhầm vào [`FailReason::BadRequest`] ("tên thư mục không hợp lệ").
-    Forbidden,
-    /// `413`: khúc vượt `Upload-Length`.
-    TooLarge,
-    /// `400`: `X-File-Dir` / header sai (§6.9).
-    BadRequest,
-    /// Cỡ / mtime của tệp nguồn khác lúc thả vào.
-    SourceChanged,
-    /// Tệp nguồn không còn.
-    SourceMissing,
-    /// `410`: người dùng từ chối lô trên điện thoại (§6.5, §6.10) — cả lô dừng, không tự thử lại.
-    Declined,
-}
+pub use super::fail::FailReason;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", rename_all_fields = "camelCase")]

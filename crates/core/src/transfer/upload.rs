@@ -752,9 +752,7 @@ impl Exec<'_> {
             ClientError::InsufficientStorage => Ev::InsufficientStorage { short_by: None },
             ClientError::Unsupported => Ev::Rejected(FailReason::Unsupported),
             ClientError::TooLarge => Ev::Rejected(FailReason::TooLarge),
-            ClientError::BadRequest => Ev::Rejected(FailReason::BadRequest),
-            // `403` ngoài route `pair` = không có quyền ghi (§6.11), không phải sai PIN.
-            ClientError::WrongPin => Ev::Rejected(FailReason::Forbidden),
+            err @ (ClientError::BadRequest | ClientError::WrongPin) => Ev::Rejected(FailReason::rejected_by(&err)),
             ClientError::Busy { retry_after } | ClientError::RateLimited { retry_after } => {
                 Ev::Transient { retry_after }
             }
