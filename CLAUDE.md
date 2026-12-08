@@ -1,4 +1,4 @@
-# ferry — app PC gửi video sang điện thoại qua WiFi
+# ferry — app PC gửi tệp sang điện thoại qua WiFi
 
 Repo git riêng trong workspace `xdesktop` (luật chung, quyết định D-* / W-*: `../CLAUDE.md`, `../.claude/rules/decisions/`).
 App khay hệ thống nối PC với app điện thoại `video-player` qua WiFi nhà: thả video vào là chảy sang điện thoại, đứt thì
@@ -141,6 +141,12 @@ Thử không cần điện thoại thật: PROTOCOL mục 7 (emulator + `adb for
   chỉ nhận `info.app` = `protocol::APP` (/24 ~1–2,4 s). Máy quét thấy đi đường như địa chỉ tay (`apply_untrusted_info`: máy có token thì
   nối lại kèm token, không thành NeedsRepair). Thử tay: `FERRY_SCAN=1 cargo run -p ferry-core --example discover`.
   Điện thoại sang subnet chưa từng thấy thì chỉ còn nhập tay (không quét cả `172.16/12`).
+  **Quét chỉ nhận `info.app` = `xmobile.*`** (`protocol::is_phone_app`): hồi quy 08/12/2026 — app Ferry trên điện thoại
+  (`xmobile.ferry`, cùng thư viện `wifisync`) bị bỏ qua vì quét chỉ nhận `xmobile.videoplayer`, nhập tay thì nối được (đường
+  tay không soát `app`). Đừng ghim lại một tên app. Interface ảo (Docker `br-*`, vEthernet…) không vào dải quét
+  (`scan::is_virtual`) — mỗi cầu `/16` ăn 1021 host của trần 2048. Host sống ở 8080 được thử thêm 8081–8089
+  (`scan::FALLBACK_PORTS`): điện thoại chạy hai app cùng lõi (Ferry + Musiz) thì app sau ở cổng phụ; mỗi app một `id`
+  riêng ⇒ hai dòng thiết bị.
 - **Dòng lô dính đầu hàng đợi** (12/11/2026, `queue_list::sticky_header`): cuộn qua dòng lô đang mở thì một bản sao của nó
   phủ ở mép trên (nền `surface`, chừa cột thanh cuộn), dòng lô kế đẩy nó lên. Vị trí cuộn đọc từ `MainWindow::queue_scroll`
   lúc vẽ — được vì cuộn bánh xe của GPUI `notify` view chứa danh sách; đừng chuyển danh sách sang view con riêng mà không

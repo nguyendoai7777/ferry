@@ -209,11 +209,17 @@ async fn lan_scan_finds_only_the_phone() {
     let other_app = canned_http(r#"{"app":"tv.remote","api":1,"id":"aaaaaaaaaaaaaaaa","name":"TV"}"#, "200 OK").await;
     let not_found = canned_http("nope", "404 Not Found").await;
     let html = canned_http("<html></html>", "200 OK").await;
+    // App khác dùng chung lõi wifisync (Musiz) cũng là điện thoại (08/12/2026).
+    let musiz =
+        canned_http(r#"{"app":"xmobile.musiz","api":1,"id":"bbbbbbbbbbbbbbbb","name":"Pixel"}"#, "200 OK").await;
 
     let start = Instant::now();
-    let found = discovery::scan::scan(vec![closed, silent_addr, other_app, not_found, html, phone.v4()]).await;
+    let mut found =
+        discovery::scan::scan(vec![closed, silent_addr, other_app, not_found, html, musiz, phone.v4()]).await;
     let took = start.elapsed();
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!((found[0].0, found[0].1.app.as_str()), (musiz, "xmobile.musiz"));
+    found.remove(0);
     assert_eq!(found[0].0, phone.v4());
     assert_eq!(found[0].1.id, DeviceId(fake_phone::ID.into()));
     assert!(!found[0].1.paired);

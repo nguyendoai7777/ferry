@@ -16,6 +16,13 @@ pub const API_VERSION: u32 = 1;
 /// `info.app` của app điện thoại (§6.3) — quét LAN (§6.2) chỉ nhận máy trả đúng giá trị này.
 pub const APP: &str = "xmobile.videoplayer";
 
+/// `info.app` có phải app điện thoại nói giao thức này không: mọi app dùng chung thư viện `wifisync` của xmobile
+/// (`xmobile.videoplayer`, `xmobile.ferry`, `xmobile.musiz`…). Trước 08/12/2026 quét LAN chỉ nhận đúng [`APP`] ⇒ app
+/// Ferry trên điện thoại (`xmobile.ferry`) không bao giờ hiện khi quét, chỉ nối được bằng nhập tay.
+pub fn is_phone_app(app: &str) -> bool {
+    app.strip_prefix("xmobile.").is_some_and(|rest| !rest.is_empty())
+}
+
 /// Đường dẫn route (PROTOCOL 6.3–6.5).
 pub mod path {
     pub const INFO: &str = "/api/v1/info";
@@ -76,10 +83,11 @@ pub mod feature {
     pub const BATCH: &str = "batch";
 }
 
-/// Đuôi video điện thoại nhận (PROTOCOL 6.6), chữ thường.
+/// Đuôi video app video-player nhận (PROTOCOL 6.6), chữ thường. PC không lọc tệp gửi theo danh sách này (mọi loại tệp
+/// đều gửi, điện thoại tự trả `415`); chỉ dùng để gắn loại "Video" khi duyệt điện thoại.
 pub const VIDEO_EXTENSIONS: [&str; 9] = ["mp4", "m4v", "mov", "mkv", "webm", "ts", "3gp", "avi", "flv"];
 
-/// Tên tệp có đuôi video điện thoại nhận không (không phân biệt hoa thường). Lọc phía PC cho khỏi phí một request.
+/// Tên tệp có đuôi video không (không phân biệt hoa thường) — icon / cột Loại của trình duyệt điện thoại.
 pub fn is_video_name(name: &str) -> bool {
     let Some((stem, ext)) = name.rsplit_once('.') else { return false };
     !stem.is_empty() && VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v))

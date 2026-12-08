@@ -76,8 +76,8 @@ pc-app/
      mục, nhiều thư mục nếu OS cho), cạnh vùng thả. Thả / dán (Ctrl+V · Cmd+V sau khi Copy trong Explorer / Finder) cũng
      được. Tệp / thư mục đã chọn vào **khay chờ gửi** (danh sách ngắn, bỏ được từng mục) — chưa gửi ngay.
    - Bấm **"Gửi sang điện thoại…"** ⇒ mở **trình duyệt điện thoại kiểu Explorer** (mục 4.6) để chọn thư mục đích ⇒ "Gửi
-     vào đây" ⇒ cả khay thành một lô. Đẩy y như copy/paste giữa hai ổ — thư mục giữ nguyên cây con trên điện thoại (§6.9). Chỉ tệp video được gửi (§6.6); tệp khác bỏ
-     qua, báo gộp một dòng "Bỏ qua N tệp không phải video".
+     vào đây" ⇒ cả khay thành một lô. Đẩy y như copy/paste giữa hai ổ — thư mục giữ nguyên cây con trên điện thoại (§6.9). Mọi loại tệp đều được
+     gửi (§6.6, đổi 08/12/2026); app điện thoại không nhận loại nào thì mục đó Failed "không nhận loại tệp này".
    - Hàng đợi: mỗi dòng = tên, cỡ, thanh tiến độ, tốc độ, trạng thái; nút tạm dừng / huỷ / thử lại. Mục xong gom vào
      "Đã gửi" (gập được), giữ 7 ngày rồi tự dọn.
 3. **Thư viện điện thoại** (tab phụ): trình duyệt kiểu Explorer (mục 4.6) ở chế độ thư viện. Chọn video → "Tải về máy"
@@ -175,12 +175,15 @@ từng tệp. Mỗi tệp vẫn là một mục riêng với máy trạng thái 
 - **Quét LAN dự phòng** (khi mDNS không tới: router / AP isolation không chuyển multicast giữa các máy WiFi — gặp
   11/11/2026; PC và điện thoại khác subnet — mDNS không qua router, vd WiFi công ty `172.16.0.0/23` ↔ `172.16.4.0/23`;
   hoặc điện thoại không quảng bá được): PC gọi `GET /api/v1/info` (§6.3, route sẵn có, không token), cổng mặc định
-  `8080`. Nhận máy trả JSON đúng §6.3 với `app = "xmobile.videoplayer"` — từ đó như địa chỉ nhập tay (`id`, tên,
+  `8080`. Nhận máy trả JSON đúng §6.3 với `app` là app điện thoại của xmobile (`xmobile.<tên>`: `xmobile.videoplayer`, `xmobile.ferry`… — mọi app dùng chung
+  thư viện `wifisync`; trước 08/12/2026 PC chỉ nhận `xmobile.videoplayer` nên app Ferry không bao giờ hiện khi quét) — từ đó như địa chỉ nhập tay (`id`, tên,
   `addresses`; máy đã ghép thì nối lại kèm token ở địa chỉ mới). Dải quét:
-  1. subnet IPv4 của mỗi interface PC, trọn subnet tới `/22` (prefix ngắn hơn ⇒ chỉ `/22` quanh IP của PC);
+  1. subnet IPv4 của mỗi interface PC (bỏ interface ảo: Docker, máy ảo, VPN — 08/12/2026), trọn subnet tới `/22` (prefix ngắn hơn ⇒ chỉ `/22` quanh IP của PC);
   2. `/24` của mọi IPv4 điện thoại từng dùng (địa chỉ nhập tay, `info.addresses`, địa chỉ của máy đã ghép) — điện thoại
      ở subnet khác mà PC nối thẳng được (qua router) đổi IP do DHCP vẫn tìm lại được.
-  Bỏ loopback / link-local `169.254/16` / IP của PC; tối đa 2048 host một lượt; nối TCP trước (hết giờ 600 ms), cổng mở mới
+  Bỏ loopback / link-local `169.254/16` / IP của PC; tối đa 2048 host một lượt; host còn sống ở `8080` (trả lời hoặc từ
+  chối nối) được thử thêm cổng `8081`–`8089` — lõi `wifisync` lùi sang đó khi `8080` bận, vd một điện thoại chạy cả
+  Ferry lẫn Musiz (08/12/2026); nối TCP trước (hết giờ 600 ms), cổng mở mới
   gửi HTTP; tối đa 128 kết nối cùng lúc. Khi nào chạy:
   - màn Thêm điện thoại (§4 mục 4) đang mở: lúc mở màn rồi 4 s một lần suốt bước chọn máy (kể cả khi đã thấy máy khác), cả hai dải — mạng hay làm rơi multicast từ WiFi sang dây (gặp 14/11/2026: router nhà, PC cắm dây, mDNS im) thì đây là đường dò chính, điện thoại vừa bật nhận phải hiện trong vài giây;
   - máy đã ghép nối hỏng ở mọi địa chỉ đã biết (Offline): chỉ dải 2 của máy đó, tối đa 5 phút một lần.
@@ -246,7 +249,7 @@ nhận `200` (file đã đổi) thì ghi lại từ đầu.
    điện thoại dùng để hỏi người dùng "N tệp (cỡ)"; thiếu thì điện thoại tự đếm các `POST` đã thấy).
    Khi `features` có `batch`: thêm `X-Batch-Id`, `X-Batch-Index` và (có điều kiện) thân JSON danh sách lô — §6.10.
    - `201` + `Location: /api/v1/uploads/<uid>` + thân `{"id":"<uid>","offset":0,"length":<tổng>,"dir":"<đã làm sạch>"}`
-   - `415` không phải đuôi video · `507` không đủ chỗ (cần tổng + 16 MB) · `400` thiếu header / `X-File-Dir` sai
+   - `415` app không nhận loại tệp này (§6.6) · `507` không đủ chỗ (cần tổng + 16 MB) · `400` thiếu header / `X-File-Dir` sai
      (§6.9) · `503` quá nhiều phiên upload dở (tối đa 8).
    - `503` + `Retry-After: 2` + thân `{"error":"awaiting_approval"}` — điện thoại tắt "Tự động nhận file", đang chờ
      người dùng bấm Nhận. **Chờ rồi gửi lại đúng `POST` này** (như `503` khác); không giới hạn số lần, người dùng có thể
@@ -273,10 +276,12 @@ nhận `200` (file đã đổi) thì ghi lại từ đầu.
 Vòng đời phiên upload: chỉ trong bộ nhớ điện thoại khi server chạy. Tắt Sync WiFi / app bị kill → mọi phiên dở bị huỷ,
 file tạm xoá → PC nhận `404` → tạo lại từ 0. Phiên không có byte mới trong 60 phút cũng bị huỷ.
 
-### 6.6 Đuôi video nhận
+### 6.6 Loại tệp nhận
 
-`mp4 m4v mov mkv webm ts 3gp avi flv` (không phân biệt hoa thường). Lọc phía PC cho khỏi phí
-một request; server vẫn kiểm (`415`).
+PC gửi **mọi loại tệp** (đổi 08/12/2026, trước đó PC chỉ gửi video). Điện thoại tự quyết theo app (`SyncHost.acceptsUpload`
+của `wifisync`): `xmobile.videoplayer` chỉ nhận đuôi video `mp4 m4v mov mkv webm ts 3gp avi flv` (không phân biệt hoa
+thường), tệp khác trả `415`; `xmobile.ferry` nhận mọi loại. PC nhận `415` ⇒ mục Failed "không nhận loại tệp này", không thử
+lại. PC chỉ dùng danh sách đuôi video để gắn loại "Video" khi duyệt điện thoại.
 
 ### 6.7 API cũ (trang web, vẫn chạy)
 
@@ -302,9 +307,9 @@ PC đẩy tệp và thư mục y như copy/paste giữa hai ổ trong Explorer /
 
 - **Đích**: gốc nơi lưu (mặc định) hoặc thư mục người dùng chọn ở tab thư viện điện thoại (một `dir` có thật trong `list`).
 - **Tệp lẻ** thả vào ⇒ `X-File-Dir = <đích>`.
-- **Thư mục** thả vào (vd `D:\Phim\Chuyến đi`) ⇒ mỗi video bên trong gửi với
-  `X-File-Dir = <đích>/Chuyến đi/<đường con>` (giữ tên thư mục được thả làm gốc, như paste). Thư mục không có video nào
-  (ở mọi cấp) thì không tạo. Tệp không phải video bỏ qua.
+- **Thư mục** thả vào (vd `D:\Phim\Chuyến đi`) ⇒ mỗi tệp bên trong gửi với
+  `X-File-Dir = <đích>/Chuyến đi/<đường con>` (giữ tên thư mục được thả làm gốc, như paste). Thư mục không có tệp nào
+  (ở mọi cấp) thì không tạo. Tệp điện thoại không nhận (§6.6) thì Failed, tệp khác vẫn gửi.
 - **Mã hoá** `X-File-Dir`: URL-encode cả chuỗi UTF-8; sau khi giải mã, `/` là phân cách (PC Windows đổi `\` thành `/`
   trước khi gửi; điện thoại cũng coi `\` là phân cách).
 - **Điện thoại làm sạch** từng đoạn như tên tệp (ký tự cấm `\ : * ? " < > |` và ký tự điều khiển → `_`, bỏ `.` đầu,

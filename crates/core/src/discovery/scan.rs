@@ -6,7 +6,7 @@
 //! - [`targets`]: hàm thuần — subnet của interface (tới [`WIDEST_PREFIX`]) + `/24` của từng gợi ý; bỏ loopback /
 //!   link-local / chính PC.
 //! - [`scan`]: nối TCP trước (hết giờ [`CONNECT_TIMEOUT`]), cổng mở mới gửi HTTP `info`; tối đa [`CONCURRENCY`] cùng lúc;
-//!   chỉ nhận JSON đúng §6.3 có `app` = [`protocol::APP`].
+//!   chỉ nhận JSON đúng §6.3 có `app` của app điện thoại xmobile ([`protocol::is_phone_app`]).
 //!
 //! Chạy theo lệnh của màn Thêm điện thoại (daemon `PhoneOp::ScanLan`, cả hai dải) và khi máy đã ghép Offline (chỉ `/24`
 //! của địa chỉ máy đó, thưa) — không quét nền gì khác.
@@ -52,7 +52,7 @@ pub fn targets(locals: &[LocalInterface], own_subnets: bool, hints: &[IpAddr], p
     if own_subnets {
         for l in locals {
             let IpAddr::V4(ip) = l.ip else { continue };
-            if usable(ip) && l.prefix_len <= 30 {
+            if usable(ip) && l.prefix_len <= 30 && !is_virtual(&l.name) {
                 ranges.push((ip, l.prefix_len.max(WIDEST_PREFIX)));
             }
         }
@@ -84,54 +84,123 @@ pub fn targets(locals: &[LocalInterface], own_subnets: bool, hints: &[IpAddr], p
     out
 }
 
+/// Interface ảo không bao giờ có điện thoại (Docker, máy ảo, VPN): bỏ khỏi dải subnet của PC. Mỗi cầu Docker `/16`
+/// ăn 1021 host ⇒ vài cầu là hết [`MAX_TARGETS`], dải `/24` quanh IP điện thoại từng dùng bị cắt (gặp 08/12/2026).
+fn is_virtual(name: &str) -> bool {
+    const PREFIXES: [&str; 17] = [
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vboxnet",
+        "vmnet",
+        "lxc",
+        "lxd",
+        "cni",
+        "flannel",
+        "podman",
+        "tailscale",
+        "zt",
+        "wg",
+        "tun",
+        "tap",
+        "utun",
+    ];
+    const CONTAINS: [&str; 5] = ["vethernet", "virtualbox", "vmware", "hyper-v", "wsl"];
+    let n = name.to_ascii_lowercase();
+    PREFIXES.iter().any(|p| n.starts_with(p)) || CONTAINS.iter().any(|c| n.contains(c))
+}
+
 fn usable(ip: Ipv4Addr) -> bool {
     !(ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast())
 }
 
-/// Thử mọi `targets`, trả máy trả lời đúng §6.3 (`app` của điện thoại), theo thứ tự `targets`. Không lỗi: host không
-/// trả lời / không phải điện thoại chỉ ghi log mức `trace`.
+/// Cổng phụ lõi `wifisync` của điện thoại chọn khi cổng mặc định bận (`SyncConstants`: 8080 → 8081…8089) — gặp khi
+/// một điện thoại chạy nhiều app dùng chung lõi (Ferry + Musiz…): app thứ hai nằm ở 8081+. Chỉ thử trên host còn sống.
+pub const FALLBACK_PORTS: std::ops::RangeInclusive<u16> = 8081..=8089;
+
+/// Kết quả thử một địa chỉ.
+enum Probe {
+    /// Điện thoại trả lời đúng §6.3.
+    Phone(Info),
+    /// Host có thật (cổng mở nhưng không phải điện thoại, hoặc từ chối nối — RST) ⇒ đáng thử cổng phụ.
+    Alive,
+    /// Không trả lời (hết giờ, không tới được).
+    Silent,
+}
+
+/// Thử mọi `targets`, trả máy trả lời đúng §6.3 (`app` của điện thoại), theo thứ tự `targets`. Lượt hai: host còn sống
+/// ở cổng [`address::DEFAULT_PORT`](super::address::DEFAULT_PORT) được thử thêm [`FALLBACK_PORTS`] (vài host ⇒ rẻ).
+/// Không lỗi: host không trả lời / không phải điện thoại chỉ ghi log mức `trace`.
 pub async fn scan(targets: Vec<SocketAddr>) -> Vec<(SocketAddr, Info)> {
+    let (mut found, alive) = probe_all(targets).await;
+    let second = fallback_targets(&alive);
+    if !second.is_empty() {
+        log::debug!("scan: {} fallback port probe(s)", second.len());
+        found.extend(probe_all(second).await.0);
+    }
+    found
+}
+
+/// Lượt hai: mỗi host sống ở cổng mặc định × [`FALLBACK_PORTS`].
+fn fallback_targets(alive: &[SocketAddr]) -> Vec<SocketAddr> {
+    alive
+        .iter()
+        .filter(|a| a.port() == super::address::DEFAULT_PORT)
+        .flat_map(|a| FALLBACK_PORTS.map(move |p| SocketAddr::new(a.ip(), p)))
+        .collect()
+}
+
+/// Một lượt: máy tìm thấy (theo thứ tự `targets`) + mọi địa chỉ có host sống (kể cả máy tìm thấy).
+async fn probe_all(targets: Vec<SocketAddr>) -> (Vec<(SocketAddr, Info)>, Vec<SocketAddr>) {
     let limit = Arc::new(Semaphore::new(CONCURRENCY));
     let mut set = JoinSet::new();
     for (ix, addr) in targets.into_iter().enumerate() {
         let limit = limit.clone();
         set.spawn(async move {
             let _permit = limit.acquire_owned().await.ok()?;
-            let info = probe_host(addr).await?;
-            Some((ix, addr, info))
+            Some((ix, addr, probe_host(addr).await))
         });
     }
     let mut found = Vec::new();
+    let mut alive = Vec::new();
     while let Some(res) = set.join_next().await {
-        if let Ok(Some(hit)) = res {
-            found.push(hit);
+        match res {
+            Ok(Some((ix, addr, Probe::Phone(info)))) => {
+                alive.push((ix, addr));
+                found.push((ix, addr, info));
+            }
+            Ok(Some((ix, addr, Probe::Alive))) => alive.push((ix, addr)),
+            _ => {}
         }
     }
     found.sort_by_key(|(ix, _, _)| *ix);
-    found.into_iter().map(|(_, a, i)| (a, i)).collect()
+    alive.sort_by_key(|(ix, _)| *ix);
+    (found.into_iter().map(|(_, a, i)| (a, i)).collect(), alive.into_iter().map(|(_, a)| a).collect())
 }
 
-async fn probe_host(addr: SocketAddr) -> Option<Info> {
+async fn probe_host(addr: SocketAddr) -> Probe {
     // Nối thử trước: rẻ hơn dựng client HTTP cho mọi host; host chết / cổng đóng dừng ở đây.
     match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
         Ok(Ok(stream)) => drop(stream),
-        _ => return None,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Probe::Alive,
+        _ => return Probe::Silent,
     }
-    let client = crate::client::PhoneClient::new(addr, None, None).ok()?;
+    let Ok(client) = crate::client::PhoneClient::new(addr, None, None) else { return Probe::Alive };
     let info = match tokio::time::timeout(INFO_TIMEOUT, client.info()).await {
         Ok(Ok(info)) => info,
         Ok(Err(e)) => {
             log::trace!("scan: {addr} open but not a phone: {e}");
-            return None;
+            return Probe::Alive;
         }
-        Err(_) => return None,
+        Err(_) => return Probe::Alive,
     };
-    if info.app != protocol::APP || info.id.0.is_empty() {
+    if !protocol::is_phone_app(&info.app) || info.id.0.is_empty() {
         log::debug!("scan: {addr} answers info as app {:?}, ignored", info.app);
-        return None;
+        return Probe::Alive;
     }
-    log::info!("scan: found {} ({}) at {addr}", info.name, info.id);
-    Some(info)
+    log::info!("scan: found {} ({}, {}) at {addr}", info.name, info.app, info.id);
+    Probe::Phone(info)
 }
 
 #[cfg(test)]
@@ -140,6 +209,51 @@ mod tests {
 
     fn v4(ip: [u8; 4], prefix_len: u8) -> LocalInterface {
         LocalInterface { name: "en0".into(), index: 1, ip: IpAddr::from(ip), prefix_len }
+    }
+
+    #[test]
+    fn accepts_every_xmobile_phone_app() {
+        // Hồi quy 08/12/2026: app Ferry trên điện thoại trả `xmobile.ferry`, quét LAN bỏ qua.
+        for app in ["xmobile.videoplayer", "xmobile.ferry", "xmobile.musiz"] {
+            assert!(protocol::is_phone_app(app), "{app}");
+        }
+        for app in ["", "xmobile.", "other.app", "xmobileferry"] {
+            assert!(!protocol::is_phone_app(app), "{app}");
+        }
+    }
+
+    #[test]
+    fn phone_at_172_16_0_162_is_scanned_from_172_16_1_51_slash_23() {
+        let t = targets(&[v4([172, 16, 1, 51], 23)], true, &[], 8080);
+        assert!(t.contains(&"172.16.0.162:8080".parse().unwrap()));
+    }
+
+    #[test]
+    fn fallback_ports_only_for_live_hosts_on_the_default_port() {
+        // Điện thoại chạy Ferry ở 8080 + Musiz ở 8081: host sống ở 8080 ⇒ thử 8081…8089; cổng khác (gợi ý tay) thì không.
+        let alive = ["172.16.0.162:8080".parse().unwrap(), "172.16.0.9:18080".parse().unwrap()];
+        let t = fallback_targets(&alive);
+        assert_eq!(t.len(), 9);
+        assert_eq!(t[0], "172.16.0.162:8081".parse().unwrap());
+        assert_eq!(*t.last().unwrap(), "172.16.0.162:8089".parse().unwrap());
+    }
+
+    #[test]
+    fn virtual_bridges_do_not_crowd_out_the_wifi_and_hints() {
+        // Máy công ty 08/12/2026: WiFi 172.16.1.51/23 + bốn cầu Docker /16 ⇒ trước đây chạm trần 2048, mất dải gợi ý.
+        let mut locals = vec![v4([172, 16, 1, 51], 23)];
+        for (i, name) in ["docker0", "br-b45a7ce357d3", "br-ff8c21b9b4eb", "vEthernet (WSL)"].iter().enumerate() {
+            locals.push(LocalInterface {
+                name: (*name).into(),
+                index: 2,
+                ip: IpAddr::from([172, 17 + i as u8, 0, 1]),
+                prefix_len: 16,
+            });
+        }
+        let t = targets(&locals, true, &["172.16.4.21".parse().unwrap()], 8080);
+        assert_eq!(t.len(), 509 + 254);
+        assert!(t.contains(&"172.16.0.162:8080".parse().unwrap()));
+        assert!(t.contains(&"172.16.4.200:8080".parse().unwrap()));
     }
 
     #[test]
