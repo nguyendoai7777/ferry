@@ -166,6 +166,8 @@ từng tệp. Mỗi tệp vẫn là một mục riêng với máy trạng thái 
   ` (2)` khi trùng). TXT:
   - `api=1` — phiên bản giao thức; client bỏ qua thiết bị có `api` lớn hơn bản mình hiểu… nhưng vẫn gọi `info`.
   - `id=<16 ký tự hex>` — id cố định của điện thoại (giữ qua lần bật/tắt, đổi khi cài lại app). **Khoá nhận dạng.**
+  - `mk=<hãng>`, `md=<model>` (tuỳ chọn, 08/12/2026) — như `maker` / `model` của `info` (§6.3), để PC hiện tên đầy đủ
+    ngay khi dò thấy.
 - Địa chỉ lấy từ bản ghi SRV + **A và AAAA** của mDNS, cộng `addresses` trong `info` (§6.3). Giữ mọi địa chỉ của thiết
   bị; thứ tự thử (IPv4 / IPv6 ngang hàng, mạng nào chạy thì dùng mạng đó — §6.8):
   1. IPv4 cùng subnet với một interface của PC;
@@ -197,8 +199,14 @@ từng tệp. Mỗi tệp vẫn là một mục riêng với máy trạng thái 
 `GET /api/v1/info` — không cần xác thực.
 ```json
 {"app":"xmobile.videoplayer","api":1,"id":"3f9a0c1d2b4e5a67","name":"Pixel 8","paired":false,
- "port":8080,"addresses":["192.168.1.23","fd12:3456:789a::23"],"features":["ipv6","dirs"]}
+ "port":8080,"addresses":["192.168.1.23","fd12:3456:789a::23"],"features":["ipv6","dirs"],
+ "maker":"Google","model":"Pixel 8"}
 ```
+- `name`: tên máy người dùng đặt (Android `Settings.Global.DEVICE_NAME`, thiếu thì `Build.MODEL`; iOS
+  `UIDevice.current.name`). `maker` (Android `Build.MANUFACTURER`, iOS `"Apple"`) + `model` (Android `Build.MODEL`, iOS
+  mã máy `utsname.machine`) tuỳ chọn (08/12/2026): PC hiện `{maker} {name} ({model})` — vd `Vivo iQOO Neo10 (V2425A)`;
+  tên đã mở đầu bằng hãng thì không thêm hãng, tên đã chứa model thì không thêm `(model)`. Thiếu ⇒ PC hiện `name` như cũ.
+  Chỉ để hiển thị; nhận dạng vẫn theo `id`.
 - `paired` = `true` khi request kèm Bearer token hợp lệ. Dùng nó để kiểm token còn sống.
 - **`id` và token bền** (nhắc lại 12/11/2026, gặp thật: vivo đổi `id` + xoá token mỗi lần tắt / bật "Cho phép nhận" ⇒ PC
   bắt ghép lại PIN): tắt / bật server, thoát app, khởi động lại máy **không** được đổi `id` hay huỷ token. PIN chỉ dùng

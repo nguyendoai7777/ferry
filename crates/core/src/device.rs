@@ -634,6 +634,8 @@ mod tests {
             port: Some(8080),
             addresses: vec!["192.168.1.23".into(), "fd12::23".into()],
             features: vec!["dirs".into()],
+            maker: None,
+            model: None,
         }
     }
 

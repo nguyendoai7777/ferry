@@ -263,7 +263,7 @@ impl PhoneClient {
 
     /// `GET /api/v1/info` — `paired` cho biết token còn sống.
     pub async fn info(&self) -> Result<protocol::Info> {
-        json(self.send(self.request(Method::GET, path::INFO)).await?).await
+        json(self.send(self.request(Method::GET, path::INFO)).await?).await.map(protocol::Info::labelled)
     }
 
     /// `POST /api/v1/pair` — không tự giữ token: gọi [`Self::set_token`] sau khi cất vào kho khoá.

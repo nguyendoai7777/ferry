@@ -74,7 +74,9 @@ pub fn announcement(info: &ResolvedService) -> Option<Announcement> {
     let port = info.get_port();
     let mut addresses: Vec<SocketAddr> = info.get_addresses().iter().map(|ip| scoped(ip, port)).collect();
     addresses.sort();
-    let name = instance_name(&info.fullname);
+    // TXT `mk=` / `md=` (§6.2, 08/12/2026): hãng + model ⇒ tên hiện như `info` ([`protocol::device_label`]).
+    let txt = |k: &str| info.get_property_val_str(k).map(str::to_owned);
+    let name = protocol::device_label(txt("mk").as_deref(), &instance_name(&info.fullname), txt("md").as_deref());
     Some(Announcement { fullname: info.fullname.clone(), id: DeviceId(id.to_owned()), name, api, addresses })
 }
 

@@ -164,9 +164,45 @@ pub struct Info {
     /// Tính năng điện thoại có ([`feature`]). Điện thoại cũ: rỗng.
     #[serde(default)]
     pub features: Vec<String>,
+    /// Hãng máy (§6.3, 08/12/2026): Android `Build.MANUFACTURER` (`vivo`), iOS `Apple`. Điện thoại cũ: `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    /// Model (§6.3): Android `Build.MODEL` (`V2425A`), iOS mã máy. Điện thoại cũ: `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Tên hiện của điện thoại `{hãng} {tên} ({model})` (§6.3), vd `Vivo iQOO Neo10 (V2425A)`. Bỏ trùng: tên đã mở đầu bằng
+/// hãng thì không thêm hãng, tên đã chứa model (người dùng chưa đặt tên ⇒ tên = model) thì không thêm `(model)`; thiếu
+/// hãng / model (điện thoại cũ) ⇒ giữ nguyên tên. Tên rỗng ⇒ model.
+pub fn device_label(maker: Option<&str>, name: &str, model: Option<&str>) -> String {
+    let (maker, model) = (maker.map(str::trim).unwrap_or(""), model.map(str::trim).unwrap_or(""));
+    let name = match name.trim() {
+        "" => model,
+        n => n,
+    };
+    let lower = name.to_lowercase();
+    let mut out = String::new();
+    if !maker.is_empty() && !lower.starts_with(&maker.to_lowercase()) {
+        let mut chars = maker.chars();
+        out.extend(chars.next().map(|c| c.to_uppercase().collect::<String>()));
+        out.push_str(chars.as_str());
+        out.push(' ');
+    }
+    out.push_str(name);
+    if !model.is_empty() && !lower.contains(&model.to_lowercase()) {
+        out.push_str(&format!(" ({model})"));
+    }
+    out
 }
 
 impl Info {
+    /// `name` thành tên hiện [`device_label`] — gọi một lần ngay sau khi đọc `info` (client) để mọi nơi dùng `name`.
+    pub fn labelled(mut self) -> Info {
+        self.name = device_label(self.maker.as_deref(), &self.name, self.model.as_deref());
+        self
+    }
+
     pub fn has_feature(&self, name: &str) -> bool {
         self.features.iter().any(|f| f == name)
     }
@@ -297,6 +333,26 @@ pub struct UploadCreated {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_label_maker_name_model() {
+        let l = |mk: Option<&str>, n: &str, md: Option<&str>| device_label(mk, n, md);
+        assert_eq!(l(Some("vivo"), "iQOO Neo10", Some("V2425A")), "Vivo iQOO Neo10 (V2425A)");
+        // Chưa đặt tên ⇒ tên = model: không lặp.
+        assert_eq!(l(Some("vivo"), "V2425A", Some("V2425A")), "Vivo V2425A");
+        // Tên đã có hãng.
+        assert_eq!(l(Some("Google"), "Google Pixel 8", Some("Pixel 8")), "Google Pixel 8");
+        assert_eq!(l(Some("samsung"), "Galaxy của Lan", Some("SM-S921B")), "Samsung Galaxy của Lan (SM-S921B)");
+        // Điện thoại cũ / thiếu trường.
+        assert_eq!(l(None, "Pixel 8", None), "Pixel 8");
+        assert_eq!(l(Some(" "), "Pixel 8", Some("")), "Pixel 8");
+        assert_eq!(l(Some("Apple"), "", Some("iPhone16,2")), "Apple iPhone16,2");
+        let info: Info = serde_json::from_str(
+            r#"{"app":"xmobile.musiz","api":1,"id":"x","name":"iQOO Neo10","maker":"vivo","model":"V2425A"}"#,
+        )
+        .unwrap();
+        assert_eq!(info.labelled().name, "Vivo iQOO Neo10 (V2425A)");
+    }
 
     #[test]
     fn dir_listing_parses_with_optional_fields() {
