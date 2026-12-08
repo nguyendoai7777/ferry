@@ -2,8 +2,9 @@
 //! `AddFiles { paths, dest_dir }`. Chỉ đọc metadata, không đọc nội dung tệp.
 //!
 //! - Tệp lẻ ⇒ `dir = <đích>`.
-//! - Thư mục `D:\Phim\Chuyến đi` ⇒ mỗi video bên trong `dir = <đích>/Chuyến đi/<đường con>` (giữ tên thư mục được thả
-//!   làm gốc, như paste). Thư mục không có video thì không sinh mục nào. Tệp không phải video bỏ qua, đếm lại để báo gộp.
+//! - Thư mục `D:\Phim\Chuyến đi` ⇒ mỗi tệp bên trong `dir = <đích>/Chuyến đi/<đường con>` (giữ tên thư mục được thả
+//!   làm gốc, như paste). Thư mục không có tệp nào thì không sinh mục nào. Mọi loại tệp đều gửi (08/12/2026): app
+//!   điện thoại tự quyết nhận hay trả `415` (§6.6) — video-player chỉ nhận video, app Ferry nhận mọi loại.
 //! - Không theo symlink thư mục (tránh vòng lặp, không lan ra ngoài cây người dùng thả).
 
 use std::fs;
@@ -12,17 +13,8 @@ use std::path::{Path, PathBuf};
 
 use super::UnixMs;
 
-/// Đuôi video điện thoại nhận (`PROTOCOL.md` 6.6) — một nguồn ở `protocol` (gd1_02).
-pub use crate::protocol::VIDEO_EXTENSIONS;
-
 /// Trần độ sâu khi duyệt (điện thoại nhận tối đa 8 cấp `dir`, §6.9; dư cho đích đã có vài cấp).
 const MAX_DEPTH: usize = 32;
-
-pub fn is_video(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
-}
 
 /// Chuẩn hoá `dir` đích: `\` ⇒ `/`, bỏ đoạn rỗng và `.`, cắt khoảng trắng hai đầu mỗi đoạn. `None` khi có `..`
 /// (điện thoại sẽ trả `400`). Chuỗi rỗng = gốc nơi lưu.
@@ -64,8 +56,6 @@ pub struct BatchPlan {
     /// Nhãn dòng gộp: tên thư mục khi thả đúng một thư mục; `None` ⇒ UI hiện "N tệp".
     pub label: Option<String>,
     pub files: Vec<NewUpload>,
-    /// Tệp không phải video bị bỏ qua ("Bỏ qua N tệp không phải video").
-    pub skipped_non_video: usize,
     /// Tệp / thư mục không đọc được (mất, không quyền) — bỏ qua, log.
     pub unreadable: usize,
 }
@@ -142,10 +132,6 @@ fn walk(dir: &Path, remote: &str, depth: usize, plan: &mut BatchPlan) {
 }
 
 fn add_file(path: &Path, meta: &fs::Metadata, dir: &str, plan: &mut BatchPlan) {
-    if !is_video(path) {
-        plan.skipped_non_video += 1;
-        return;
-    }
     let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
         plan.unreadable += 1;
         return;
@@ -195,35 +181,37 @@ mod tests {
     }
 
     #[test]
-    fn video_extensions() {
-        assert!(is_video(Path::new("a.MP4")));
-        assert!(is_video(Path::new("dir/b.ts")));
-        assert!(!is_video(Path::new("c.txt")));
-        assert!(!is_video(Path::new("mp4")));
-    }
-
-    #[test]
     fn folder_keeps_its_name_as_root() {
         let tmp = tempfile::tempdir().unwrap();
         let trip = tmp.path().join("Chuyến đi");
         touch(&trip.join("a.mp4"), 3);
         touch(&trip.join("Ngày 1/b.mkv"), 5);
         touch(&trip.join("Ngày 1/notes.txt"), 1);
-        touch(&trip.join("Rỗng/readme.md"), 1); // không video ⇒ không mục nào
+        touch(&trip.join("Tài liệu/readme"), 4); // tệp không đuôi cũng gửi
+        fs::create_dir_all(trip.join("Rỗng")).unwrap(); // thư mục rỗng ⇒ không mục nào
         let loose = tmp.path().join("c.MOV");
         touch(&loose, 2);
 
         let plan = plan_batch(std::slice::from_ref(&trip), "Phim/").unwrap();
         assert_eq!(plan.label.as_deref(), Some("Chuyến đi"));
         let got: Vec<_> = plan.files.iter().map(|f| (f.name.as_str(), f.dir.as_str(), f.size)).collect();
-        assert_eq!(got, [("a.mp4", "Phim/Chuyến đi", 3), ("b.mkv", "Phim/Chuyến đi/Ngày 1", 5)]);
-        assert_eq!(plan.skipped_non_video, 2);
+        let mut got = got;
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("a.mp4", "Phim/Chuyến đi", 3),
+                ("b.mkv", "Phim/Chuyến đi/Ngày 1", 5),
+                ("notes.txt", "Phim/Chuyến đi/Ngày 1", 1),
+                ("readme", "Phim/Chuyến đi/Tài liệu", 4),
+            ]
+        );
 
         let plan = plan_batch(&[trip, loose], "").unwrap();
         assert_eq!(plan.label, None);
-        assert_eq!(plan.files.len(), 3);
-        assert_eq!(plan.files[2].dir, "");
-        assert!(plan.files[2].mtime.is_some());
+        assert_eq!(plan.files.len(), 5);
+        assert_eq!(plan.files[4].dir, "");
+        assert!(plan.files[4].mtime.is_some());
     }
 
     #[test]

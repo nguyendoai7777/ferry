@@ -173,7 +173,6 @@ pub struct BatchInfo {
     pub device_id: DeviceId,
     pub dest_dir: String,
     pub label: Option<String>,
-    pub skipped_files: u64,
     pub created: UnixMs,
 }
 
@@ -289,8 +288,8 @@ impl QueueStore {
         let state = serde_json::to_string(&UploadState::Queued)?;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO batches (id, device_id, dest_dir, label, skipped_files, created_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![batch_id.0, device.0, plan.dest_dir, plan.label, plan.skipped_non_video as i64, now],
+            "INSERT INTO batches (id, device_id, dest_dir, label, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![batch_id.0, device.0, plan.dest_dir, plan.label, now],
         )?;
         let mut ids = Vec::with_capacity(plan.files.len());
         {
@@ -353,17 +352,16 @@ impl QueueStore {
     }
 
     pub fn batches(&self) -> Result<Vec<BatchInfo>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, device_id, dest_dir, label, skipped_files, created_ms FROM batches ORDER BY created_ms, rowid",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, device_id, dest_dir, label, created_ms FROM batches ORDER BY created_ms, rowid")?;
         let rows = stmt.query_map([], |r| {
             Ok(BatchInfo {
                 id: BatchId(r.get(0)?),
                 device_id: DeviceId(r.get(1)?),
                 dest_dir: r.get(2)?,
                 label: r.get(3)?,
-                skipped_files: r.get::<_, i64>(4)? as u64,
-                created: r.get(5)?,
+                created: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

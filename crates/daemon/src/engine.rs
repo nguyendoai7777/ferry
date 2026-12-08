@@ -1780,8 +1780,7 @@ fn add_files(
     dest_dir: &str,
 ) -> Result<Outcome, CommandError> {
     let plan = plan_batch(paths, dest_dir).map_err(|_| CommandError::InvalidInput)?;
-    let (files, skipped_non_video, unreadable) =
-        (plan.files.len() as u64, plan.skipped_non_video as u64, plan.unreadable as u64);
+    let (files, unreadable) = (plan.files.len() as u64, plan.unreadable as u64);
     let batch = if plan.files.is_empty() {
         None
     } else {
@@ -1789,7 +1788,7 @@ fn add_files(
         log::info!("engine: queued {files} file(s) for {device}");
         Some(batch)
     };
-    Ok(Outcome::Added { batch, files, skipped_non_video, unreadable })
+    Ok(Outcome::Added { batch, files, unreadable })
 }
 
 /// `GET /info` bằng client kèm token của máy Online ⇒ [`Internal::InfoRefreshed`]. Lỗi mạng bỏ qua: lệnh đang chạy cùng

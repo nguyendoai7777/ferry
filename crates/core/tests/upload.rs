@@ -303,13 +303,14 @@ async fn c7_new_port_mid_upload_continues() {
 #[tokio::test]
 async fn cw3a_nested_folder_keeps_dirs() {
     let mut rig = Rig::new(small_chunks(), None, true).await;
+    rig.phone.set_app("xmobile.ferry"); // nhận mọi loại tệp
     let trip = rig.src().join("Chuyến đi");
     let a = write(&trip, "a.mp4", 40 * KB, 1);
     let b = write(&trip, "Ngày 1/b.mov", 300 * KB, 2);
     write(&trip, "ghi chú.txt", KB, 3);
     let (_, ids) = rig.add(&[trip], "Phim");
-    assert_eq!(ids.len(), 2);
-    rig.until(|e| matches!(e, TransferEvent::BatchFinished { sent: 2, .. })).await;
+    assert_eq!(ids.len(), 3);
+    rig.until(|e| matches!(e, TransferEvent::BatchFinished { sent: 3, .. })).await;
     let files = rig.phone.files();
     let dir_of = |n: &str| files.iter().find(|f| f.name == n).unwrap().dir.clone();
     assert_eq!(dir_of("a.mp4").as_deref(), Some("Phim/Chuyến đi"));
@@ -317,7 +318,9 @@ async fn cw3a_nested_folder_keeps_dirs() {
     assert_eq!(rig.phone_data("b.mov"), std::fs::read(&b).unwrap());
     assert_eq!(rig.phone_data("a.mp4"), std::fs::read(&a).unwrap());
     assert!(!rig.log.iter().any(|e| matches!(e, TransferEvent::PhoneNeedsUpdate { .. })));
-    match rig.state(ids[1]) {
+    assert_eq!(dir_of("ghi chú.txt").as_deref(), Some("Phim/Chuyến đi"));
+    // Thứ tự lô: tệp trước thư mục con ⇒ a.mp4, ghi chú.txt, Ngày 1/b.mov.
+    match rig.state(ids[2]) {
         UploadState::Done { remote_dir, .. } => assert_eq!(remote_dir.as_deref(), Some("Phim/Chuyến đi/Ngày 1")),
         s => panic!("{s:?}"),
     }
@@ -500,4 +503,23 @@ async fn phone_without_batch_gets_counts_only() {
         assert_eq!((p.files, p.bytes), (Some(2), Some(60 * KB)));
         assert!(p.id.is_none() && p.index.is_none() && p.list.is_none(), "{p:?}");
     }
+}
+
+// ---------------------------------------------------------------- mọi loại tệp (08/12/2026)
+
+/// PC gửi mọi loại tệp; app video-player trả `415` cho tệp không phải video ⇒ Failed Unsupported, app Ferry nhận hết.
+#[tokio::test]
+async fn any_file_type_is_sent_and_the_phone_decides() {
+    let mut rig = Rig::new(small_chunks(), None, true).await;
+    let src = rig.src();
+    let doc = write(&src, "notes.txt", 10 * KB, 1);
+    let (_, ids) = rig.add(std::slice::from_ref(&doc), "");
+    assert_eq!(ids.len(), 1, "PC không lọc theo đuôi");
+    assert_eq!(rig.until_done(ids[0]).await, UploadState::Failed { reason: FailReason::Unsupported });
+
+    rig.phone.set_app("xmobile.ferry");
+    let (_, ids) = rig.add(&[doc.clone(), write(&src, "Makefile", 3 * KB, 2)], "Tài liệu");
+    assert!(is_done(&rig.until_done(ids[0]).await));
+    assert!(is_done(&rig.until_done(ids[1]).await));
+    assert_eq!(rig.phone_data("notes.txt"), std::fs::read(&doc).unwrap());
 }

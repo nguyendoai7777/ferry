@@ -405,7 +405,7 @@ impl MainWindow {
                 let dest = self.sending_dest.take();
                 self.show(Page::Main);
                 match outcome {
-                    Outcome::Added { batch, files, skipped_non_video, unreadable } => {
+                    Outcome::Added { batch, files, unreadable } => {
                         if batch.is_some() {
                             let msg = fmt::plural(&self.i18n, "main.added", *files, &[("count", &files.to_string())]);
                             Toast::push(window, cx, ToastSpec::new(ToastKind::Success, msg));
@@ -414,15 +414,6 @@ impl MainWindow {
                             }
                         } else {
                             self.toast(window, cx, ToastKind::Warning, "main.nothing_to_send");
-                        }
-                        if *skipped_non_video > 0 {
-                            let msg = fmt::plural(
-                                &self.i18n,
-                                "main.skipped",
-                                *skipped_non_video,
-                                &[("count", &skipped_non_video.to_string())],
-                            );
-                            Toast::push(window, cx, ToastSpec::new(ToastKind::Info, msg));
                         }
                         if *unreadable > 0 {
                             let msg = fmt::plural(

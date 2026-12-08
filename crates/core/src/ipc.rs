@@ -459,11 +459,10 @@ pub struct ProgressDelta {
 #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum Outcome {
     Done,
-    /// `AddFiles`: `batch = None` khi không có tệp nào gửi được (toàn tệp không phải video / không đọc được).
+    /// `AddFiles`: `batch = None` khi không có tệp nào gửi được (không đọc được / tệp rỗng).
     Added {
         batch: Option<BatchId>,
         files: u64,
-        skipped_non_video: u64,
         unreadable: u64,
     },
     Paired {

@@ -91,6 +91,8 @@ struct State {
     clock: i64,
     free_space: u64,
     features: Vec<String>,
+    /// `info.app`: video-player chỉ nhận video (`415`), app khác (Ferry) nhận mọi loại tệp.
+    app: &'static str,
     legacy_info: bool,
     discard_data: bool,
     /// Mạng chậm giả: nhận thân `PATCH` / gửi thân `GET` ở chừng này byte / s (`None` = hết cỡ). Thay cho giới hạn tốc
@@ -196,6 +198,36 @@ impl State {
     }
 }
 
+impl State {
+    fn new(port: u16) -> State {
+        State {
+            tokens: HashMap::new(),
+            fails: 0,
+            locked_until: None,
+            sessions: HashMap::new(),
+            files: Vec::new(),
+            next_id: 0,
+            clock: 1_762_761_600_000,
+            free_space: u64::MAX / 2,
+            features: vec!["ipv6".into(), "dirs".into()],
+            app: ferry_core::protocol::APP,
+            legacy_info: false,
+            discard_data: false,
+            pace: None,
+            cut_after: None,
+            fail_next: None,
+            port,
+            cut_get_after: None,
+            file_gets: Vec::new(),
+            made_dirs: std::collections::BTreeSet::new(),
+            batch_posts: Vec::new(),
+            batch_lists: HashMap::new(),
+            declined: false,
+            awaiting: 0,
+        }
+    }
+}
+
 pub struct FakePhone {
     state: Arc<Mutex<State>>,
     v4: SocketAddr,
@@ -215,30 +247,7 @@ impl FakePhone {
         let (l4, l6) = bind_pair().await;
         let v4 = l4.local_addr().unwrap();
         let v6 = l6.as_ref().map(|l| l.local_addr().unwrap());
-        let state = Arc::new(Mutex::new(State {
-            tokens: HashMap::new(),
-            fails: 0,
-            locked_until: None,
-            sessions: HashMap::new(),
-            files: Vec::new(),
-            next_id: 0,
-            clock: 1_762_761_600_000,
-            free_space: u64::MAX / 2,
-            features: vec!["ipv6".into(), "dirs".into()],
-            legacy_info: false,
-            discard_data: false,
-            pace: None,
-            cut_after: None,
-            fail_next: None,
-            port: v4.port(),
-            cut_get_after: None,
-            file_gets: Vec::new(),
-            made_dirs: std::collections::BTreeSet::new(),
-            batch_posts: Vec::new(),
-            batch_lists: HashMap::new(),
-            declined: false,
-            awaiting: 0,
-        }));
+        let state = Arc::new(Mutex::new(State::new(v4.port())));
         let connections = Arc::new(AtomicU64::new(0));
         let mut tasks = vec![tokio::spawn(accept_loop(l4, state.clone(), connections.clone()))];
         if let Some(l6) = l6 {
@@ -315,6 +324,10 @@ impl FakePhone {
 
     pub fn set_features(&self, features: &[&str]) {
         self.st().features = features.iter().map(|s| s.to_string()).collect();
+    }
+
+    pub fn set_app(&self, app: &'static str) {
+        self.st().app = app;
     }
 
     /// `info` kiểu điện thoại cũ: không `port`, `addresses`, `features`.
@@ -946,7 +959,7 @@ fn authorized(state: &Mutex<State>, req: &Request) -> bool {
 }
 
 fn info(s: &State, req: &Request, local: Option<SocketAddr>) -> Reply {
-    let mut v = json!({"app": "xmobile.videoplayer", "api": 1, "id": ID, "name": NAME, "paired": s.token_ok(req)});
+    let mut v = json!({"app": s.app, "api": 1, "id": ID, "name": NAME, "paired": s.token_ok(req)});
     if !s.legacy_info {
         v["port"] = json!(local.map_or(s.port, |a| a.port()));
         v["addresses"] = json!(["127.0.0.1", "::1"]);
@@ -1026,10 +1039,10 @@ fn create_upload(state: &Mutex<State>, req: &Request, body: &[u8]) -> Reply {
             None => return Reply::status(400),
         },
     };
-    if !is_video(&name) {
+    let mut s = state.lock().unwrap();
+    if s.app == ferry_core::protocol::APP && !ferry_core::protocol::is_video_name(&name) {
         return Reply::status(415);
     }
-    let mut s = state.lock().unwrap();
     if let Err(r) = batch_gate(&mut s, req, &name, body) {
         return r;
     }
@@ -1242,10 +1255,6 @@ fn sanitize_dir(raw: &str, keep_hidden: bool) -> Option<String> {
     (out.len() <= 8 && joined.chars().count() <= 255).then_some(joined)
 }
 
-fn is_video(name: &str) -> bool {
-    ferry_core::protocol::is_video_name(name)
-}
-
 const ENCODE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 fn decode_opt(v: &str) -> Option<String> {
@@ -1276,30 +1285,7 @@ impl FakePhone {
     pub async fn start_v6_only() -> Option<Self> {
         let l6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.ok()?;
         let v6 = l6.local_addr().unwrap();
-        let state = Arc::new(Mutex::new(State {
-            tokens: HashMap::new(),
-            fails: 0,
-            locked_until: None,
-            sessions: HashMap::new(),
-            files: Vec::new(),
-            next_id: 0,
-            clock: 1_762_761_600_000,
-            free_space: u64::MAX / 2,
-            features: vec!["ipv6".into(), "dirs".into()],
-            legacy_info: false,
-            discard_data: false,
-            pace: None,
-            cut_after: None,
-            fail_next: None,
-            port: v6.port(),
-            cut_get_after: None,
-            file_gets: Vec::new(),
-            made_dirs: std::collections::BTreeSet::new(),
-            batch_posts: Vec::new(),
-            batch_lists: HashMap::new(),
-            declined: false,
-            awaiting: 0,
-        }));
+        let state = Arc::new(Mutex::new(State::new(v6.port())));
         let connections = Arc::new(AtomicU64::new(0));
         let tasks = vec![tokio::spawn(accept_loop(l6, state.clone(), connections.clone()))];
         let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), v6.port());

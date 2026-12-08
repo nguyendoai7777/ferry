@@ -633,9 +633,6 @@ impl Exec<'_> {
 
     /// Checking: trùng `dir` + tên + cỡ trên điện thoại ⇒ Skipped. `list` dùng lại trong cả lô.
     async fn check(&mut self, item: &UploadItem) -> UploadEvent {
-        if !protocol::is_video_name(&item.name) {
-            return UploadEvent::Rejected(FailReason::Unsupported);
-        }
         if let Some(ev) = source_event(item) {
             return ev;
         }

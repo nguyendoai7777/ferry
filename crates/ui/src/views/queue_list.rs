@@ -616,7 +616,6 @@ mod tests {
                     device_id: DeviceId("p".into()),
                     dest_dir: String::new(),
                     label: Some("Chuyến đi".into()),
-                    skipped_files: 1,
                     created: 0,
                 },
                 progress: BatchProgress {
