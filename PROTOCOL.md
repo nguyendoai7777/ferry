@@ -250,7 +250,8 @@ nhận `200` (file đã đổi) thì ghi lại từ đầu.
    Khi `features` có `batch`: thêm `X-Batch-Id`, `X-Batch-Index` và (có điều kiện) thân JSON danh sách lô — §6.10.
    - `201` + `Location: /api/v1/uploads/<uid>` + thân `{"id":"<uid>","offset":0,"length":<tổng>,"dir":"<đã làm sạch>"}`
    - `415` app không nhận loại tệp này (§6.6) · `507` không đủ chỗ (cần tổng + 16 MB) · `400` thiếu header / `X-File-Dir` sai
-     (§6.9) · `503` quá nhiều phiên upload dở (tối đa 8).
+     (§6.9) · `403` không ghi được vào thư mục đích (vùng cấm, app thiếu quyền bộ nhớ — §6.11; PC báo "không cho ghi vào
+     thư mục này", không thử lại) · `503` quá nhiều phiên upload dở (tối đa 8).
    - `503` + `Retry-After: 2` + thân `{"error":"awaiting_approval"}` — điện thoại tắt "Tự động nhận file", đang chờ
      người dùng bấm Nhận. **Chờ rồi gửi lại đúng `POST` này** (như `503` khác); không giới hạn số lần, người dùng có thể
      để lâu. Điện thoại trả ngay, không giữ request treo.

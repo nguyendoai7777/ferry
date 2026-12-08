@@ -523,3 +523,14 @@ async fn any_file_type_is_sent_and_the_phone_decides() {
     assert!(is_done(&rig.until_done(ids[1]).await));
     assert_eq!(rig.phone_data("notes.txt"), std::fs::read(&doc).unwrap());
 }
+
+/// `403` khi tạo upload = điện thoại không cho ghi vào thư mục đích (gặp 08/12/2026: Musiz khai `browse` mà thiếu quyền
+/// bộ nhớ) ⇒ Failed Forbidden, không phải "tên thư mục không hợp lệ".
+#[tokio::test]
+async fn forbidden_dir_fails_as_forbidden() {
+    let mut rig = Rig::new(small_chunks(), None, true).await;
+    let f = write(&rig.src(), "song.mp4", 10 * KB, 1);
+    rig.phone.fail_next(403, None);
+    let (_, ids) = rig.add(std::slice::from_ref(&f), "Music/VRM");
+    assert_eq!(rig.until_done(ids[0]).await, UploadState::Failed { reason: FailReason::Forbidden });
+}

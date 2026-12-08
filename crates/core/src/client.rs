@@ -564,7 +564,9 @@ async fn check(mut resp: Response) -> Result<Response> {
         }
     }
     body.truncate(ERROR_BODY_MAX);
-    log::debug!("phone {} {}: {}", resp.url().path(), status.as_u16(), String::from_utf8_lossy(&body).trim());
+    // Lỗi khiến mục Failed: ghi lý do điện thoại đưa (thân lỗi) ở mức info — thiếu nó thì không biết vì sao (08/12/2026).
+    let level = if matches!(status.as_u16(), 400 | 403 | 413 | 415) { log::Level::Info } else { log::Level::Debug };
+    log::log!(level, "phone {} {}: {}", resp.url().path(), status.as_u16(), String::from_utf8_lossy(&body).trim());
     Err(ClientError::from_status(status, &headers))
 }
 

@@ -98,6 +98,7 @@ pub fn item_status(i18n: &I18n, item: &UploadItem, device: DeviceState) -> (Stri
         UploadState::Failed { reason } => {
             let key = match reason {
                 FailReason::Unsupported => "state.failed_unsupported",
+                FailReason::Forbidden => "state.failed_forbidden",
                 FailReason::TooLarge => "state.failed_too_large",
                 FailReason::BadRequest => "state.failed_bad_request",
                 FailReason::SourceChanged => "state.failed_source_changed",
