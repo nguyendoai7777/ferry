@@ -370,7 +370,6 @@ hint = "Bấm Đồng bộ để điện thoại có đúng như thư mục trê
 add = "Thêm thư mục"
 empty = "Chưa có thư mục đồng bộ"
 empty_hint = "Chọn một thư mục trên máy và chỗ đặt nó trên điện thoại. Mỗi lần bấm Đồng bộ, tệp mới hoặc đã sửa được gửi lại, tệp đã xoá trên máy bị xoá trên điện thoại. Tệp bạn tự để trên điện thoại không bị đụng."
-local = "Máy: {path}"
 remote = "{phone}: {path}"
 unknown_phone = "Điện thoại đã xoá"
 run = "Đồng bộ"

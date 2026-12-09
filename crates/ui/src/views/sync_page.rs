@@ -12,13 +12,13 @@ use ferry_core::queue::state::UploadState;
 use ferry_core::queue::store::UploadItem;
 use materiant::badge::Badge;
 use materiant::button::{Button, IconButton, Size};
-use materiant::card::{CardGroup, CardItem};
+use materiant::card::CardGroup;
 use materiant::gpui_kit::prelude::*;
 use materiant::gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, IntoElement, Render, SharedString,
+    Subscription, Window, div, px, rems,
 };
-use materiant::icon::IconName;
+use materiant::icon::{Icon, IconName};
 use materiant::overlay::dialog::{Dialog, DialogHandle};
 use materiant::overlay::tooltip::TooltipExt;
 use materiant::progress::ProgressBar;
@@ -168,6 +168,16 @@ pub fn status_line(i18n: &I18n, view: &SyncView, now: i64) -> String {
     }
 }
 
+fn path_line(icon: FerryIcon, text: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, caption) = (theme.colors().muted, theme.caption_size());
+    div()
+        .flex().items_center().gap(rems(6.0 / 16.0)).min_w_0().text_color(muted).text_size(caption)
+        .child(Icon::new(icon).size(rems(14.0 / 16.0)).color(muted))
+        .child(div().flex_1().min_w_0().truncate().child(text))
+        .into_any_element()
+}
+
 pub struct SyncPage {
     model: Entity<Model>,
     i18n: Rc<I18n>,
@@ -299,6 +309,35 @@ impl SyncPage {
             .into_any_element()
     }
 
+    fn render_item_actions(&self, ix: usize, view: &SyncView, busy: bool, online: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (run_id, remove) = (view.id.clone(), (view.id.clone(), folder_name(view)));
+        let run_tip = self.i18n.t(if busy { "sync.running" } else { "sync.run" }).to_owned();
+        let remove_tip = self.i18n.t("sync.remove").to_owned();
+        div()
+            .flex().flex_none().items_center().gap_1()
+            .child(
+                IconButton::new(("sync-run", ix), IconName::Refresh)
+                    .size(Size::Sm).tonal().loading(busy).disabled(busy || !online)
+                    .accessibility_label(run_tip.clone())
+                    .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
+                        page.send(SyncOp::Run { id: run_id.clone() }, window, cx)
+                    }))
+                    .with_tooltip(("sync-run-tip", ix), run_tip),
+            )
+            .child(
+                IconButton::new(("sync-remove", ix), FerryIcon::Trash)
+                    .size(Size::Sm).tonal().danger().disabled(busy)
+                    .accessibility_label(remove_tip.clone())
+                    .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
+                        page.remove_target = Some(remove.clone());
+                        page.remove_dialog.open(window, cx);
+                        cx.notify();
+                    }))
+                    .with_tooltip(("sync-remove-tip", ix), remove_tip),
+            )
+            .into_any_element()
+    }
+
     fn render_item(
         &self,
         ix: usize,
@@ -331,58 +370,41 @@ impl SyncPage {
             status_line(&self.i18n, view, now_ms())
         };
         let phone_name = phone.map_or_else(|| self.i18n.t("sync.unknown_phone").to_owned(), |d| d.name.clone());
-        let item = CardItem::new(folder_name(view))
-            .adornment(badge)
-            .line(self.i18n.t_args("sync.local", &[("path", &view.local.display().to_string())]))
-            .line(self.i18n.t_args("sync.remote", &[("phone", &phone_name), ("path", &view.remote)]))
-            .line(status);
-        let (run_id, remove) = (view.id.clone(), (view.id.clone(), folder_name(view)));
-        let run_tip = self.i18n.t(if busy { "sync.running" } else { "sync.run" }).to_owned();
-        let remove_tip = self.i18n.t("sync.remove").to_owned();
-        let actions = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
+        let local_path = view.local.display().to_string();
+        let remote_path = self.i18n.t_args("sync.remote", &[("phone", &phone_name), ("path", &view.remote)]);
+        let actions = self.render_item_actions(ix, view, busy, online, cx);
+        let (muted, caption) = (cx.theme().colors().muted, cx.theme().caption_size());
+        let header = div()
+            .w_full().flex().items_center().justify_between().gap_x(rems(12.0 / 16.0))
             .child(
-                IconButton::new(("sync-run", ix), IconName::Refresh)
-                    .size(Size::Sm)
-                    .tonal()
-                    .loading(busy)
-                    .disabled(busy || !online)
-                    .accessibility_label(run_tip.clone())
-                    .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
-                        page.send(SyncOp::Run { id: run_id.clone() }, window, cx)
-                    }))
-                    .with_tooltip(("sync-run-tip", ix), run_tip),
+                div()
+                    .flex().items_center().gap_x(rems(8.0 / 16.0)).min_w_0()
+                    .child(div().truncate().child(folder_name(view)))
+                    .child(div().flex_none().child(badge)),
             )
+            .when(!status.is_empty(), |el| {
+                el.child(div().flex_1().min_w_0().text_right().truncate().text_color(muted).text_size(caption).child(status))
+            });
+        let body = div()
+            .flex().flex_wrap().items_center().gap_x(rems(1.0)).gap_y(rems(0.5))
             .child(
-                IconButton::new(("sync-remove", ix), FerryIcon::Trash)
-                    .size(Size::Sm)
-                    .tonal()
-                    .danger()
-                    .disabled(busy)
-                    .accessibility_label(remove_tip.clone())
-                    .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
-                        page.remove_target = Some(remove.clone());
-                        page.remove_dialog.open(window, cx);
-                        cx.notify();
-                    }))
-                    .with_tooltip(("sync-remove-tip", ix), remove_tip),
-            );
-        let row = item.trailing(actions);
+                div()
+                    .flex_1().min_w(rems(200.0 / 16.0)).flex().flex_col().gap(rems(2.0 / 16.0))
+                    .child(path_line(FerryIcon::Monitor, local_path, cx))
+                    .child(path_line(FerryIcon::Phone, remote_path, cx)),
+            )
+            .child(div().flex_none().child(actions));
+        let row = div()
+            .w_full().flex().flex_col().gap(rems(4.0 / 16.0)).px(rems(12.0 / 16.0)).py(rems(10.0 / 16.0))
+            .child(header)
+            .child(body);
         let Some(p) = prog.filter(|p| p.active) else {
             return row.into_any_element();
         };
         div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(row)
+            .w_full().flex().flex_col().child(row)
             .child(
-                div()
-                    .px(px(12.))
-                    .pb(px(10.))
+                div().px(px(12.)).pb(px(10.))
                     .child(ProgressBar::new(ElementId::Name(format!("sync-bar-{ix}").into())).value(p.fraction)),
             )
             .into_any_element()

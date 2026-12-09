@@ -48,6 +48,7 @@ ferry_icons! {
     Settings => "settings",
     Send => "send",
     Phone => "phone",
+    Monitor => "monitor",
     Wifi => "wifi",
     Update => "update",
     FolderSync => "folder-sync",
