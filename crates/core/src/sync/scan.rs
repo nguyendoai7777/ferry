@@ -126,12 +126,23 @@ pub struct RemoteTree {
     pub dirs: Vec<String>,
 }
 
+/// Đọc một thư mục trên điện thoại: thử lại một lần khi vấp mạng / quá giờ ngắn để khỏi hỏng cả lượt quét.
+async fn fetch_remote_dir(client: &PhoneClient, path: &str) -> Result<crate::protocol::DirListing, ClientError> {
+    match client.dirs(path).await {
+        Err(ClientError::Network(_)) => {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            client.dirs(path).await
+        }
+        other => other,
+    }
+}
+
 /// Cây dưới `root` trên điện thoại (chiều rộng). Gốc chưa có (`404`, lần đồng bộ đầu) ⇒ cây rỗng.
 pub async fn scan_remote(client: &PhoneClient, root: &str) -> Result<RemoteTree, ScanError> {
     let mut tree = RemoteTree::default();
     let mut queue = VecDeque::from([String::new()]);
     while let Some(rel) = queue.pop_front() {
-        let listing = match client.dirs(&join(root, &rel)).await {
+        let listing = match fetch_remote_dir(client, &join(root, &rel)).await {
             Ok(l) => l,
             Err(ClientError::NotFound) if rel.is_empty() => return Ok(tree),
             // Thư mục vừa bị xoá giữa lúc liệt kê: coi như không có.

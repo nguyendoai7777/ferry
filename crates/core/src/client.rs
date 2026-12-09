@@ -294,7 +294,7 @@ impl PhoneClient {
     /// `GET /api/v1/dirs?path=` (§6.11) — chỉ gọi khi `info.features` có `browse`. `path` rỗng = gốc bộ nhớ.
     pub async fn dirs(&self, dir: &str) -> Result<DirListing> {
         let q = format!("{}?path={}", path::DIRS, encode_path_segment(&protocol::normalize_dir(dir)));
-        json(self.send(self.request(Method::GET, &q)).await?).await
+        json(self.send(self.request(Method::GET, &q).timeout(Duration::from_secs(15))).await?).await
     }
 
     /// `POST /api/v1/dirs` (§6.12) — tạo thư mục (cả cha còn thiếu). Trả đường điện thoại đã làm sạch.

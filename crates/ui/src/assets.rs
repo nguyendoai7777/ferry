@@ -51,6 +51,10 @@ ferry_icons! {
     Wifi => "wifi",
     Update => "update",
     FolderSync => "folder-sync",
+    FolderSyncBase => "folder-sync-base",
+    FolderSyncArrows => "folder-sync-arrows",
+    FolderPlus => "folder-plus",
+    Trash => "trash",
 }
 
 impl From<FerryIcon> for IconSource {

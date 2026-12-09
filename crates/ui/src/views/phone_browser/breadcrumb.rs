@@ -133,6 +133,10 @@ fn refresh_button(
         .active(|s| s.bg(c.text.opacity(0.12)))
         .on_click(cx.listener(|this, _, _, cx| {
             this.refresh_spins += 1;
+            if this.offline {
+                let id = this.device.clone();
+                this.model.update(cx, |m, cx| m.reconnect(id, cx));
+            }
             this.refresh(cx);
         }))
         .child(

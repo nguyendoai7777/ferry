@@ -298,10 +298,24 @@ impl DirCache {
         })
     }
 
-    /// Kết quả `GET /dirs` mới đọc (ghi đè bản cũ).
+    /// Kết quả `GET /dirs` mới đọc (ghi đè bản cũ và tỉa thư mục con đã biến mất trên điện thoại).
     pub fn put_dir(&mut self, device: &DeviceId, listing: DirListing) {
+        let dir = protocol::normalize_dir(&listing.path);
+        let live: HashSet<&str> = listing.dirs.iter().map(|d| d.name.as_str()).collect();
+        let stale: Vec<Key> = self
+            .map
+            .keys()
+            .filter(|(d, s)| {
+                d == device
+                    && matches!(s, Slot::Dir(k) if browse::direct_child_under(&dir, k).is_some_and(|c| !live.contains(c)))
+            })
+            .cloned()
+            .collect();
+        for k in stale {
+            self.drop_key(&k);
+        }
         let bytes = json_len(&listing);
-        let key = (device.clone(), Slot::Dir(protocol::normalize_dir(&listing.path)));
+        let key = (device.clone(), Slot::Dir(dir));
         self.put(key, Data::Dir(listing), bytes);
     }
 
@@ -540,6 +554,21 @@ mod tests {
         assert!(c.bytes() < before);
         c.forget_device(&p);
         assert_eq!(c.len(), 1);
+    }
+
+    #[test]
+    fn put_dir_prunes_deleted_subdirectories() {
+        let p = dev("p");
+        let mut c = DirCache::default();
+        c.put_dir(&p, listing("Music", &[".thumbnails", "VRM"], 0));
+        c.put_dir(&p, listing("Music/VRM", &["Sub"], 1));
+        c.put_dir(&p, listing("Music/VRM/Sub", &[], 1));
+        c.put_dir(&p, listing("Music/.thumbnails", &[], 0));
+        c.put_dir(&dev("q"), listing("Music/VRM", &[], 1));
+        c.put_dir(&p, listing("Music", &[".thumbnails"], 0));
+        assert!(c.dir(&p, "Music/VRM").is_none() && c.dir(&p, "Music/VRM/Sub").is_none());
+        assert!(c.dir(&p, "Music/.thumbnails").is_some());
+        assert!(c.dir(&dev("q"), "Music/VRM").is_some(), "other phone untouched");
     }
 
     #[test]

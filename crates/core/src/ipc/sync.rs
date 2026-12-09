@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::CommandError;
 use crate::device::DeviceId;
-use crate::queue::UnixMs;
+use crate::queue::{BatchId, UnixMs};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase")]
@@ -32,6 +32,9 @@ pub struct SyncView {
     pub remote: String,
     pub last_sync: Option<UnixMs>,
     pub state: SyncState,
+    /// Lô hàng đợi của lượt đồng bộ gần nhất (nếu có gửi tệp) — UI đọc tiến trình tệp / % từ `Snapshot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<BatchId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

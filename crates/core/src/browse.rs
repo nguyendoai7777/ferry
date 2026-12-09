@@ -8,7 +8,7 @@
 //! ([`Entry::is_virtual`]) cho tới khi có tệp đầu tiên gửi vào.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::protocol::{self, DirListing, LibraryItem};
 
@@ -40,9 +40,12 @@ pub struct FsCache {
 }
 
 impl FsCache {
-    /// Ghi đè lần đọc trước của cùng thư mục.
+    /// Ghi đè lần đọc trước của cùng thư mục và tỉa các thư mục con đã biến mất trên điện thoại.
     pub fn insert(&mut self, listing: DirListing) {
-        self.listings.insert(protocol::normalize_dir(&listing.path), listing);
+        let dir = protocol::normalize_dir(&listing.path);
+        let live: HashSet<&str> = listing.dirs.iter().map(|d| d.name.as_str()).collect();
+        self.listings.retain(|k, _| direct_child_under(&dir, k).is_none_or(|child| live.contains(child)));
+        self.listings.insert(dir, listing);
     }
 
     pub fn is_loaded(&self, path: &str) -> bool {
@@ -136,6 +139,16 @@ impl Location {
 /// `"a/b"` ⇒ `"a"`; `"a"` ⇒ `""`.
 pub fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(p, _)| p)
+}
+
+/// Tên con trực tiếp của `path` nằm dưới `parent` (`""` = gốc); `None` nếu `path` không thuộc cây con của `parent`.
+pub(crate) fn direct_child_under<'a>(parent: &str, path: &'a str) -> Option<&'a str> {
+    let rest = if parent.is_empty() {
+        (!path.is_empty()).then_some(path)?
+    } else {
+        path.strip_prefix(parent)?.strip_prefix('/')?
+    };
+    rest.split('/').next().filter(|s| !s.is_empty())
 }
 
 /// Ghép `parent` + `name` (`""` + `"a"` ⇒ `"a"`).
@@ -538,6 +551,22 @@ mod tests {
         fs.remove("DCIM");
         assert!(!fs.is_loaded("DCIM"));
         assert!(fs.known_dirs().iter().all(|k| !k.path.starts_with("DCIM")));
+    }
+
+    #[test]
+    fn fs_cache_insert_prunes_deleted_subdirectories() {
+        let mut fs = FsCache::default();
+        fs.insert(listing("", &[("Music", Some(2))], &[]));
+        fs.insert(listing("Music", &[(".thumbnails", Some(0)), ("VRM", Some(2))], &[]));
+        fs.insert(listing("Music/VRM", &[("Sub", Some(1))], &[("a.mp3", None)]));
+        fs.insert(listing("Music/VRM/Sub", &[], &[("b.mp3", None)]));
+        fs.insert(listing("Music/.thumbnails", &[], &[]));
+        // Xoá `VRM` trên điện thoại rồi đọc lại `Music` ⇒ `Music/VRM` và cây con biến mất ngay.
+        fs.insert(listing("Music", &[(".thumbnails", Some(0))], &[]));
+        assert!(!fs.is_loaded("Music/VRM") && !fs.is_loaded("Music/VRM/Sub"));
+        assert!(fs.is_loaded("Music/.thumbnails"));
+        assert!(fs.known_dirs().iter().all(|k| !k.path.contains("VRM")));
+        assert!(fs.items().is_empty());
     }
 
     #[test]

@@ -6,22 +6,28 @@
 use std::rc::Rc;
 
 use ferry_core::i18n::I18n;
-use ferry_core::ipc::{CommandError, DeviceView, Outcome, SyncOp, SyncState, SyncView};
+use ferry_core::ipc::{CommandError, DeviceView, Outcome, Snapshot, SyncOp, SyncState, SyncView};
 use ferry_core::queue::now_ms;
+use ferry_core::queue::state::UploadState;
+use ferry_core::queue::store::UploadItem;
 use materiant::badge::Badge;
-use materiant::button::{Button, Size};
+use materiant::button::{Button, IconButton, Size};
 use materiant::card::{CardGroup, CardItem};
 use materiant::gpui_kit::prelude::*;
 use materiant::gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Window,
-    div, px,
+    AnyElement, ClickEvent, Context, ElementId, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
+    Window, div, px,
 };
+use materiant::icon::IconName;
 use materiant::overlay::dialog::{Dialog, DialogHandle};
+use materiant::overlay::tooltip::TooltipExt;
+use materiant::progress::ProgressBar;
 use materiant::scroll::ScrollArea;
 use materiant::style::Accent;
 use materiant::theme::ActiveTheme;
 use materiant::toast::{Toast, ToastKind, ToastSpec};
 
+use crate::assets::FerryIcon;
 use crate::fmt;
 use crate::model::{Model, ModelEvent};
 
@@ -50,6 +56,84 @@ pub fn error_key(error: &CommandError) -> &'static str {
 /// Tên hiện của cặp: tên thư mục trên máy.
 pub fn folder_name(view: &SyncView) -> String {
     view.local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| view.local.display().to_string())
+}
+
+/// Tiến trình lô đang gửi của một cặp đồng bộ, tính từ [`Snapshot`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncProgress {
+    pub active: bool,
+    pub done_files: u64,
+    pub total_files: u64,
+    pub failed_files: u64,
+    pub paused_all: bool,
+    pub current_file: Option<String>,
+    pub fraction: f32,
+    pub percent: u32,
+    pub bytes_per_sec: u64,
+}
+
+fn item_sent_bytes(snapshot: &Snapshot, item: &UploadItem) -> u64 {
+    let base = item.state.bytes_done(item.size);
+    snapshot.progress.iter().find(|p| p.id == item.id).map_or(base, |p| p.sent.max(base)).min(item.size)
+}
+
+fn rel_file(remote_root: &str, item: &UploadItem) -> String {
+    let root = remote_root.trim_matches('/');
+    let dir = item.dir.trim_matches('/');
+    let sub = if dir == root { "" } else { dir.strip_prefix(root).and_then(|s| s.strip_prefix('/')).unwrap_or(dir) };
+    if sub.is_empty() { item.name.clone() } else { format!("{sub}/{}", item.name) }
+}
+
+/// Đọc tiến trình lô đồng bộ hiện tại từ `Snapshot::batches` + `uploads` + `progress`.
+pub fn sync_progress(snapshot: &Snapshot, view: &SyncView) -> Option<SyncProgress> {
+    let batch_id = view.batch.as_ref()?;
+    let batch = snapshot.batches.iter().find(|b| &b.info.id == batch_id)?;
+    let p = &batch.progress;
+    let members: Vec<&UploadItem> = snapshot.uploads.iter().filter(|u| u.batch_id.as_ref() == Some(batch_id)).collect();
+    let remaining = p.files.saturating_sub(p.finished_files + p.failed_files + p.cancelled_files);
+    let inflight: u64 =
+        members.iter().map(|u| item_sent_bytes(snapshot, u).saturating_sub(u.state.bytes_done(u.size))).sum();
+    let done = (p.done_bytes + inflight).min(p.total_bytes);
+    let bytes_per_sec: u64 = members
+        .iter()
+        .filter(|u| matches!(u.state, UploadState::Sending { .. }))
+        .filter_map(|u| snapshot.progress.iter().find(|q| q.id == u.id))
+        .map(|q| q.bytes_per_sec)
+        .sum();
+    let current_file = members.iter().find(|u| u.state.is_active()).map(|u| rel_file(&view.remote, u));
+    Some(SyncProgress {
+        active: remaining > 0,
+        done_files: p.finished_files,
+        total_files: p.files,
+        failed_files: p.failed_files,
+        paused_all: remaining > 0 && p.paused_files >= remaining,
+        current_file,
+        fraction: fmt::fraction(done, p.total_bytes),
+        percent: fmt::percent(done, p.total_bytes),
+        bytes_per_sec,
+    })
+}
+
+/// Dòng tiến trình khi đang đẩy tệp đồng bộ (tên tệp, số tệp xong / tổng, %, tốc độ).
+pub fn progress_line(i18n: &I18n, prog: &SyncProgress, online: bool) -> String {
+    let done = prog.done_files.to_string();
+    let total = prog.total_files.to_string();
+    let pct = prog.percent.to_string();
+    let mut line = if let Some(file) = &prog.current_file {
+        i18n.t_args("sync.progress_file", &[("file", file), ("done", &done), ("total", &total), ("percent", &pct)])
+    } else if !online {
+        i18n.t_args("sync.progress_offline", &[("done", &done), ("total", &total), ("percent", &pct)])
+    } else if prog.paused_all {
+        i18n.t_args("sync.progress_paused", &[("done", &done), ("total", &total), ("percent", &pct)])
+    } else {
+        i18n.t_args("sync.progress_waiting", &[("done", &done), ("total", &total), ("percent", &pct)])
+    };
+    if prog.bytes_per_sec > 0 {
+        let speed = i18n.t_args("queue.speed", &[("speed", &fmt::size(prog.bytes_per_sec, i18n.language()))]);
+        line.push_str(" · ");
+        line.push_str(&speed);
+    }
+    line
 }
 
 /// Dòng trạng thái của một cặp.
@@ -171,10 +255,12 @@ impl SyncPage {
             .child(div().flex_none().font_weight(cx.theme().title_weight()).child(self.t("sync.title")))
             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(c.muted).child(self.t("sync.hint")))
             .child(
-                Button::new("sync-add", self.i18n.t("sync.add"))
+                IconButton::new("sync-add", FerryIcon::FolderPlus)
                     .size(Size::Sm)
                     .tonal()
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SyncEvent::Add))),
+                    .accessibility_label(self.t("sync.add"))
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SyncEvent::Add)))
+                    .with_tooltip("sync-add-tip", self.t("sync.add")),
             )
             .into_any_element()
     }
@@ -202,59 +288,104 @@ impl SyncPage {
             )
             .child(
                 div().pt_2().child(
-                    Button::new("sync-empty-add", self.i18n.t("sync.add"))
-                        .size(Size::Sm)
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SyncEvent::Add))),
+                    IconButton::new("sync-empty-add", FerryIcon::FolderPlus)
+                        .size(Size::Md)
+                        .filled()
+                        .accessibility_label(self.t("sync.add"))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SyncEvent::Add)))
+                        .with_tooltip("sync-empty-add-tip", self.t("sync.add")),
                 ),
             )
             .into_any_element()
     }
 
-    fn render_item(&self, ix: usize, view: &SyncView, phone: Option<&DeviceView>, cx: &mut Context<Self>) -> CardItem {
+    fn render_item(
+        &self,
+        ix: usize,
+        view: &SyncView,
+        phone: Option<&DeviceView>,
+        prog: Option<&SyncProgress>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let scanning = view.state == SyncState::Scanning;
+        let uploading = prog.is_some_and(|p| p.active);
+        let busy = scanning || uploading;
+        let failed_uploads = prog.map_or(0, |p| p.failed_files);
         let online = phone.is_some_and(|d| d.state == ferry_core::device::DeviceState::Online);
-        let badge = match (&view.state, online) {
-            (SyncState::Scanning, _) => Badge::new(self.i18n.t("sync.badge_scanning").to_owned()).outline(),
-            (SyncState::Failed { .. }, _) => {
+        let badge = match (&view.state, uploading, failed_uploads > 0, online) {
+            (SyncState::Scanning, _, _, _) => Badge::new(self.i18n.t("sync.badge_scanning").to_owned()).outline(),
+            (_, true, _, _) => Badge::new(self.i18n.t("sync.badge_syncing").to_owned()).outline(),
+            (SyncState::Failed { .. }, _, _, _) | (_, false, true, _) => {
                 Badge::new(self.i18n.t("sync.badge_failed").to_owned()).tone(Accent::Warning)
             }
-            (_, false) => Badge::new(self.i18n.t("sync.badge_offline").to_owned()).inactive(),
+            (_, _, _, false) => Badge::new(self.i18n.t("sync.badge_offline").to_owned()).inactive(),
             _ => Badge::new(self.i18n.t("sync.badge_ready").to_owned()).tone(Accent::Success),
+        };
+        let status = if let Some(p) = prog.filter(|p| p.active) {
+            progress_line(&self.i18n, p, online)
+        } else if failed_uploads > 0 && !scanning && !matches!(view.state, SyncState::Failed { .. }) {
+            let base = status_line(&self.i18n, view, now_ms());
+            let err = fmt::plural(&self.i18n, "sync.progress_failed", failed_uploads, &[("count", &failed_uploads.to_string())]);
+            format!("{base} · {err}")
+        } else {
+            status_line(&self.i18n, view, now_ms())
         };
         let phone_name = phone.map_or_else(|| self.i18n.t("sync.unknown_phone").to_owned(), |d| d.name.clone());
         let item = CardItem::new(folder_name(view))
             .adornment(badge)
             .line(self.i18n.t_args("sync.local", &[("path", &view.local.display().to_string())]))
             .line(self.i18n.t_args("sync.remote", &[("phone", &phone_name), ("path", &view.remote)]))
-            .line(status_line(&self.i18n, view, now_ms()));
+            .line(status);
         let (run_id, remove) = (view.id.clone(), (view.id.clone(), folder_name(view)));
+        let run_tip = self.i18n.t(if busy { "sync.running" } else { "sync.run" }).to_owned();
+        let remove_tip = self.i18n.t("sync.remove").to_owned();
         let actions = div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .child(
-                Button::new(("sync-run", ix), self.i18n.t(if scanning { "sync.running" } else { "sync.run" }))
+                IconButton::new(("sync-run", ix), IconName::Refresh)
                     .size(Size::Sm)
                     .tonal()
-                    .disabled(scanning || !online)
+                    .loading(busy)
+                    .disabled(busy || !online)
+                    .accessibility_label(run_tip.clone())
                     .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
                         page.send(SyncOp::Run { id: run_id.clone() }, window, cx)
-                    })),
+                    }))
+                    .with_tooltip(("sync-run-tip", ix), run_tip),
             )
             .child(
-                Button::new(("sync-remove", ix), self.i18n.t("sync.remove"))
+                IconButton::new(("sync-remove", ix), FerryIcon::Trash)
                     .size(Size::Sm)
-                    .text()
+                    .tonal()
                     .danger()
-                    .disabled(scanning)
+                    .disabled(busy)
+                    .accessibility_label(remove_tip.clone())
                     .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
                         page.remove_target = Some(remove.clone());
                         page.remove_dialog.open(window, cx);
                         cx.notify();
-                    })),
+                    }))
+                    .with_tooltip(("sync-remove-tip", ix), remove_tip),
             );
-        item.trailing(actions)
+        let row = item.trailing(actions);
+        let Some(p) = prog.filter(|p| p.active) else {
+            return row.into_any_element();
+        };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(row)
+            .child(
+                div()
+                    .px(px(12.))
+                    .pb(px(10.))
+                    .child(ProgressBar::new(ElementId::Name(format!("sync-bar-{ix}").into())).value(p.fraction)),
+            )
+            .into_any_element()
     }
 
     fn render_dialog(&self, cx: &mut Context<Self>) -> Dialog {
@@ -283,19 +414,18 @@ impl SyncPage {
 
 impl Render for SyncPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (views, devices) = {
-            let s = &self.model.read(cx).snapshot;
-            (s.syncs.clone(), s.devices.clone())
-        };
-        let body = if views.is_empty() {
+        let snapshot = self.model.read(cx).snapshot.clone();
+        let body = if snapshot.syncs.is_empty() {
             self.render_empty(cx)
         } else {
-            let items: Vec<CardItem> = views
+            let items: Vec<AnyElement> = snapshot
+                .syncs
                 .iter()
                 .enumerate()
                 .map(|(ix, v)| {
-                    let phone = devices.iter().find(|d| d.id == v.device);
-                    self.render_item(ix, v, phone, cx)
+                    let phone = snapshot.devices.iter().find(|d| d.id == v.device);
+                    let prog = sync_progress(&snapshot, v);
+                    self.render_item(ix, v, phone, prog.as_ref(), cx)
                 })
                 .collect();
             // D-16: khung cuộn chạm mép; đệm ngang nằm trong nội dung.
@@ -335,6 +465,60 @@ mod tests {
             remote: "Music/Nhạc".into(),
             last_sync: Some(1_000),
             state,
+            batch: None,
+        }
+    }
+
+    #[test]
+    fn sync_progress_tracks_active_file_and_percent() {
+        use ferry_core::ipc::{BatchView, ItemProgress};
+        use ferry_core::queue::BatchId;
+        use ferry_core::queue::store::{BatchInfo, BatchProgress};
+
+        let mut v = view(SyncState::Done { queued: 2, replaced: 0, removed: 0, unchanged: 0, skipped: 0, failed: 0 });
+        v.batch = Some(BatchId("b1".into()));
+        let snap = Snapshot {
+            batches: vec![BatchView {
+                info: BatchInfo {
+                    id: BatchId("b1".into()),
+                    device_id: DeviceId("p".into()),
+                    dest_dir: "Music/Nhạc".into(),
+                    label: Some("Nhạc".into()),
+                    created: 0,
+                },
+                progress: BatchProgress {
+                    files: 2,
+                    finished_files: 1,
+                    total_bytes: 1000,
+                    done_bytes: 600,
+                    ..Default::default()
+                },
+            }],
+            uploads: vec![UploadItem {
+                id: 7,
+                device_id: DeviceId("p".into()),
+                batch_id: Some(BatchId("b1".into())),
+                path: "/home/a/Nhạc/Album/song.mp3".into(),
+                name: "song.mp3".into(),
+                dir: "Music/Nhạc/Album".into(),
+                size: 500,
+                mtime: None,
+                state: UploadState::Sending { uid: "u".into(), offset: 100 },
+                failures: 0,
+                created: 0,
+                updated: 0,
+            }],
+            progress: vec![ItemProgress { id: 7, sent: 250, size: 500, bytes_per_sec: 1024 }],
+            ..Default::default()
+        };
+        let p = sync_progress(&snap, &v).unwrap();
+        assert!(p.active);
+        assert_eq!(p.current_file.as_deref(), Some("Album/song.mp3"));
+        assert_eq!((p.done_files, p.total_files, p.percent), (1, 2, 75));
+        assert_eq!(p.bytes_per_sec, 1024);
+        for lang in [Language::Vi, Language::En] {
+            let line = progress_line(&I18n::new(lang), &p, true);
+            assert!(line.contains("Album/song.mp3") && line.contains("75 %"), "{lang:?}: {line}");
         }
     }
 

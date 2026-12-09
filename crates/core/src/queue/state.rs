@@ -245,18 +245,16 @@ impl UploadMachine {
 
         if self.state.is_terminal() {
             return match (&self.state, event) {
-                // "Thử lại" sau Failed: chạy lại từ đầu (Checking hỏi lại `list`).
+                // "Thử lại" sau Failed: chạy lại từ đầu (Checking hỏi lại `list`); "Huỷ": gạt khỏi hàng đợi.
                 (S::Failed { .. }, Ev::Resume) => to(S::Queued, 0, E::None),
+                (S::Failed { .. }, Ev::Cancel) => to(S::Cancelled, 0, E::None),
                 _ => keep(),
             };
         }
 
         match (&self.state, event) {
             // Người dùng — áp cho mọi trạng thái chưa kết thúc.
-            (_, Ev::Cancel) => {
-                let effect = self.state.uid().map_or(E::None, |uid| E::Delete { uid: uid.to_owned() });
-                to(S::Cancelled, f, effect)
-            }
+            (_, Ev::Cancel) => to(S::Cancelled, f, self.delete_effect()),
             (S::Paused { .. }, Ev::Pause) => keep(),
             (_, Ev::Pause) => {
                 to(S::Paused { reason: PauseReason::User, resume: self.state.resume_point() }, f, E::None)
@@ -479,6 +477,7 @@ impl DownloadMachine {
 
         match (&self.state, event) {
             (S::Failed { .. }, Ev::Retry) => to(S::Queued, 0, E::None),
+            (S::Failed { .. }, Ev::Cancel) => to(S::Cancelled, 0, E::DiscardPartial),
             (s, _) if s.is_terminal() => keep(),
             (_, Ev::Cancel) => to(S::Cancelled, f, E::DiscardPartial),
             (S::Queued, Ev::Pause) => to(S::Paused { offset: 0, etag: None }, f, E::None),
@@ -743,6 +742,8 @@ mod tests {
         machine.failures = 4;
         let (n, _) = machine.next(&Ev::Resume, NOW);
         assert_eq!(n, UploadMachine { state: S::Queued, failures: 0 });
+        let (c, eff) = machine.next(&Ev::Cancel, NOW);
+        assert_eq!((c, eff), (UploadMachine { state: S::Cancelled, failures: 0 }, E::None));
     }
 
     #[test]
@@ -835,7 +836,8 @@ mod tests {
             (DS::Failed { reason: DownloadFailReason::RemoteGone }, DE::DiscardPartial)
         );
         let (s, _) = dstep(f.clone(), DEv::WriteFailed);
-        assert_eq!(dstep(s, DEv::Retry).0, DS::Queued);
+        assert_eq!(dstep(s.clone(), DEv::Retry).0, DS::Queued);
+        assert_eq!(dstep(s, DEv::Cancel), (DS::Cancelled, DE::DiscardPartial));
         assert_eq!(dstep(f, DEv::Cancel), (DS::Cancelled, DE::DiscardPartial));
         assert_eq!(dstep(DS::Done, DEv::Cancel), (DS::Done, DE::None));
     }

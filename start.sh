@@ -56,6 +56,6 @@ ENTRY
 [ "$(uname -s)" = Linux ] && ferry_dev_desktop_entry
 
 m="$root/materiant"
-xd_run_app --scope ferry.dev "$CARGO_TARGET_DIR/debug/ferry" \
+xd_run_app --scope ferry.dev --also "$CARGO_TARGET_DIR/debug/ferry-ui" "$CARGO_TARGET_DIR/debug/ferry" \
   "$repo/crates|$repo/i18n|$repo/Cargo.toml|$m/src|$m/assets|$m/vendor|$m/Cargo.toml" \
   -- --manifest-path "$repo/Cargo.toml" -p ferry-daemon -p ferry-ui

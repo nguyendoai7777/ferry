@@ -13,7 +13,7 @@ use std::sync::Arc;
 use ferry_core::client::{ClientError, PhoneClient};
 use ferry_core::ipc::{CommandError, Outcome, SyncOp, SyncState, SyncView};
 use ferry_core::protocol::feature;
-use ferry_core::queue::{BatchPlan, NewUpload, now_ms};
+use ferry_core::queue::{BatchId, BatchPlan, NewUpload, now_ms};
 use ferry_core::sync::diff::{self, SyncPlan};
 use ferry_core::sync::manifest::Manifest;
 use ferry_core::sync::scan::{self, LocalTree, PHONE_MAX_DEPTH, ScanError};
@@ -27,13 +27,14 @@ use super::{Engine, Internal, internal, lock, read_error, spawn_info_refresh};
 pub(super) struct SyncJobs {
     running: HashSet<String>,
     state: HashMap<String, SyncState>,
+    batch: HashMap<String, BatchId>,
 }
 
 pub(super) enum SyncMsg {
     Finished { id: String, result: Result<Summary, CommandError> },
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Summary {
     queued: u64,
     replaced: u64,
@@ -41,6 +42,7 @@ pub(super) struct Summary {
     unchanged: u64,
     skipped: u64,
     failed: u64,
+    batch: Option<BatchId>,
 }
 
 impl Engine {
@@ -73,6 +75,7 @@ impl Engine {
                 let folder = self.config.sync_folders.remove(ix);
                 self.persist();
                 self.sync.state.remove(&id);
+                self.sync.batch.remove(&id);
                 let manifest = folder.manifest_path(&self.sync_dir);
                 tokio::task::spawn_blocking(move || {
                     let _ = std::fs::remove_file(manifest);
@@ -84,9 +87,34 @@ impl Engine {
         }
     }
 
+    fn sync_batch_for(&self, folder: &SyncFolder) -> Option<BatchId> {
+        if let Some(id) = self.sync.batch.get(&folder.id) {
+            return Some(id.clone());
+        }
+        let store = lock(&self.store);
+        let batches = store.batches().ok()?;
+        let target = key(&folder.remote);
+        batches
+            .into_iter()
+            .filter(|b| b.device_id == folder.device && key(&b.dest_dir) == target)
+            .filter(|b| {
+                store.batch_progress(&b.id).is_ok_and(|p| {
+                    p.files > p.finished_files + p.failed_files + p.cancelled_files
+                })
+            })
+            .max_by_key(|b| b.created)
+            .map(|b| b.id)
+    }
+
+    fn sync_batch_active(&self, folder: &SyncFolder) -> bool {
+        let Some(batch) = self.sync_batch_for(folder) else { return false };
+        let Ok(p) = lock(&self.store).batch_progress(&batch) else { return false };
+        p.files > p.finished_files + p.failed_files + p.cancelled_files
+    }
+
     fn start_sync(&mut self, id: &str) -> Result<(), CommandError> {
         let folder = self.config.sync_folders.iter().find(|f| f.id == id).cloned().ok_or(CommandError::Missing)?;
-        if self.sync.running.contains(id) {
+        if self.sync.running.contains(id) || self.sync_batch_active(&folder) {
             return Ok(());
         }
         let client = self.online_client(&folder.device)?;
@@ -95,6 +123,7 @@ impl Engine {
             return Err(CommandError::Forbidden);
         }
         self.sync.running.insert(id.to_owned());
+        self.sync.batch.remove(id);
         self.sync.state.insert(id.to_owned(), SyncState::Scanning);
         self.dirty = true;
         let ctx = Ctx {
@@ -122,6 +151,11 @@ impl Engine {
                 folder.last_sync = Some(now_ms());
                 let device = folder.device.clone();
                 self.persist();
+                if let Some(batch) = s.batch {
+                    self.sync.batch.insert(id.clone(), batch);
+                } else {
+                    self.sync.batch.remove(&id);
+                }
                 if s.queued > 0
                     && let Some(r) = self.runners.get(&device)
                 {
@@ -138,6 +172,7 @@ impl Engine {
             }
             Err(error) => {
                 log::info!("engine: sync {id} failed: {error:?}");
+                self.sync.batch.remove(&id);
                 SyncState::Failed { error }
             }
         };
@@ -156,6 +191,7 @@ impl Engine {
                 remote: f.remote.clone(),
                 last_sync: f.last_sync,
                 state: self.sync.state.get(&f.id).cloned().unwrap_or_default(),
+                batch: self.sync_batch_for(f),
             })
             .collect()
     }
@@ -212,11 +248,14 @@ async fn run(ctx: &Ctx) -> Result<Summary, CommandError> {
     sum.replaced = plan.replace.iter().filter(|(i, _)| !kept_old.contains(i)).count() as u64;
     let (store, device, path) = (ctx.store.clone(), ctx.folder.device.clone(), ctx.manifest.clone());
     let next = diff::next_manifest(&local, &old, &kept_old);
-    tokio::task::spawn_blocking(move || -> Result<(), CommandError> {
-        if !batch.files.is_empty() {
-            lock(&store).add_batch(&device, &batch, now_ms()).map_err(internal)?;
-        }
-        next.save(&path).map_err(internal)
+    sum.batch = tokio::task::spawn_blocking(move || -> Result<Option<BatchId>, CommandError> {
+        let batch_id = if !batch.files.is_empty() {
+            Some(lock(&store).add_batch(&device, &batch, now_ms()).map_err(internal)?.0)
+        } else {
+            None
+        };
+        next.save(&path).map_err(internal)?;
+        Ok(batch_id)
     })
     .await
     .map_err(internal)??;
