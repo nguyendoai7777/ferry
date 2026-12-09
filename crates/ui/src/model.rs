@@ -7,7 +7,7 @@ use std::time::Duration;
 use ferry_core::browse::FsCache;
 use ferry_core::device::{DeviceId, DeviceState};
 use ferry_core::ipc::{
-    DaemonToUi, DeviceView, LibraryOp, Outcome, PhoneOp, ProgressDelta, QueueOp, Sender, SettingsOp, Snapshot,
+    DaemonToUi, DeviceView, LibraryOp, Outcome, PhoneOp, ProgressDelta, QueueOp, Sender, SettingsOp, Snapshot, SyncOp,
     UiToDaemon, UpdateOp,
 };
 use ferry_core::protocol::{LibraryItem, feature};
@@ -160,6 +160,11 @@ impl Model {
 
     pub fn is_reconnecting(&self, id: &DeviceId) -> bool {
         self.reconnecting.contains_key(id)
+    }
+
+    /// Đồng bộ thư mục (W-14).
+    pub fn sync(&mut self, op: SyncOp) -> Option<u64> {
+        self.send(|req| UiToDaemon::Sync { req, op })
     }
 
     pub fn library(&mut self, op: LibraryOp) -> Option<u64> {

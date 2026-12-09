@@ -23,6 +23,7 @@
 //! - Khôi phục cửa sổ (12/11/2026, `crate::view`): [`UiToDaemon::SaveView`] (không trả lời), [`DaemonToUi::Restore`]
 //!   ngay sau `Ok` của `Hello`, trước `Snapshot` đầu; [`LibraryOp::Cached`] đọc thư mục từ bộ đệm của daemon.
 //! - ferry-gd2_01 (tự cập nhật) thêm: [`UiToDaemon::Update`] ([`UpdateOp`], không trả lời), [`Snapshot::update`].
+//! - ferry-gd2_03 (W-14) thêm: [`UiToDaemon::Sync`] ([`SyncOp`]), [`Snapshot::syncs`].
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::marker::PhantomData;
@@ -43,6 +44,11 @@ use crate::protocol::{DirListing, LibraryItem};
 use crate::queue::store::{BatchInfo, BatchProgress, DownloadItem, UploadItem};
 use crate::queue::{BatchId, ItemId};
 use crate::view::{CachedData, ViewState};
+
+mod sync;
+mod update;
+pub use sync::{SyncOp, SyncState, SyncView};
+pub use update::{UpdateOp, UpdateView};
 
 /// Một dòng JSON tối đa — chặn client hỏng / độc gửi dòng vô tận làm daemon phình RAM. Tệp không đi qua IPC (chỉ đường
 /// dẫn), 1 MiB là dư.
@@ -73,56 +79,8 @@ pub enum UiToDaemon {
     SaveView { view: Box<ViewState> },
     /// Tự cập nhật (ferry-gd2_01): soát ngay / cài bản mới. Không trả lời; kết quả đi qua [`Snapshot::update`].
     Update { op: UpdateOp },
-}
-
-/// Lệnh cập nhật của cửa sổ (ferry-gd2_01).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateOp {
-    /// Hỏi server ngay (menu macOS "Check for Updates…", nút Kiểm tra ở Cài đặt).
-    Check,
-    /// Tải + cài bản đang có (nút Cập nhật, Cmd / Ctrl+D); bản major / không tự cài được ⇒ mở trang tải.
-    Install,
-}
-
-/// Trạng thái tự cập nhật trong ảnh chụp (ferry-gd2_01). Daemon soát server, cửa sổ chỉ vẽ.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", rename_all_fields = "camelCase")]
-pub enum UpdateView {
-    #[default]
-    Idle,
-    Checking,
-    UpToDate,
-    /// Có bản mới. `opensPage`: bản major / bản không tự cài được (dev, `.deb`, `.zip`) ⇒ bấm mở trang tải.
-    Available {
-        version: String,
-        opens_page: bool,
-    },
-    Downloading {
-        version: String,
-        percent: u8,
-    },
-    /// Đã tải + thay bản cài, app sắp thoát và bật lại.
-    Installing {
-        version: String,
-    },
-    /// Hỏi / tải / cài lỗi. `version` còn ⇒ bấm lại thử lại.
-    Failed {
-        version: Option<String>,
-    },
-}
-
-impl UpdateView {
-    /// Bản mới để vẽ nút Cập nhật (`None` ⇒ không có nút).
-    pub fn version(&self) -> Option<&str> {
-        match self {
-            UpdateView::Available { version, .. }
-            | UpdateView::Downloading { version, .. }
-            | UpdateView::Installing { version }
-            | UpdateView::Failed { version: Some(version) } => Some(version),
-            _ => None,
-        }
-    }
+    /// Đồng bộ thư mục (W-14, ferry-gd2_03).
+    Sync { req: u64, op: SyncOp },
 }
 
 /// Thao tác người dùng trên mục / lô (nút ở hàng đợi). Ánh xạ sang `transfer::ItemAction` ở daemon.
@@ -378,6 +336,9 @@ pub struct Snapshot {
     /// ferry-gd2_01: tự cập nhật.
     #[serde(default)]
     pub update: UpdateView,
+    /// W-14: mọi cặp thư mục đồng bộ (mọi điện thoại), theo thứ tự thêm.
+    #[serde(default)]
+    pub syncs: Vec<SyncView>,
 }
 
 /// W-10 (§6.14): tiến độ Cắt / Sao chép sang máy tính.

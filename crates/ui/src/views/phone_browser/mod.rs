@@ -16,6 +16,7 @@
 
 mod breadcrumb;
 mod clip;
+mod dest_bar;
 mod edit;
 mod export;
 mod table;
@@ -30,7 +31,6 @@ use ferry_core::i18n::I18n;
 use ferry_core::ipc::{CommandError, LibraryOp, Outcome};
 use ferry_core::protocol::LibraryItem;
 use ferry_core::view::{BrowserState, HISTORY_MAX, SELECTED_MAX, TREE_OPEN_MAX};
-use materiant::button::{Button, Size};
 use materiant::field::{FieldEvent, TextField};
 use materiant::gpui_kit::prelude::*;
 use materiant::gpui_kit::{
@@ -41,7 +41,6 @@ use materiant::list::{Align, VirtualListHandle};
 use materiant::overlay::dialog::DialogHandle;
 use materiant::theme::ActiveTheme;
 
-use crate::fmt;
 use crate::model::{Model, ModelEvent};
 
 /// Làm mới (`refresh`) đọc lại tối đa chừng này nhánh cây đang mở ngoài đường tới thư mục đang mở.
@@ -63,8 +62,9 @@ pub enum BrowserStart {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserMode {
-    /// Chọn thư mục đích cho khay chờ: `what` = "3 tệp, 1 thư mục", `bytes` = tổng cỡ khi biết.
-    Destination { what: String, bytes: Option<u64> },
+    /// Chọn thư mục đích cho khay chờ: `what` = "3 tệp, 1 thư mục", `bytes` = tổng cỡ khi biết. `sync`: chọn chỗ đặt
+    /// thư mục đồng bộ (W-14) — chữ "Đồng bộ vào đây" thay "Gửi vào đây".
+    Destination { what: String, bytes: Option<u64>, sync: bool },
     /// Thư viện điện thoại (gd1_11 thêm nút "Tải về máy").
     Library,
 }
@@ -681,62 +681,7 @@ impl Render for PhoneBrowser {
 
         let bottom = match self.mode.clone() {
             BrowserMode::Library => None,
-            BrowserMode::Destination { what, bytes } => {
-                let dest = self.destination_label();
-                let summary = match bytes {
-                    Some(b) => self.i18n.t_args(
-                        "browser.send_summary_size",
-                        &[("what", &what), ("size", &fmt::size(b, self.i18n.language())), ("dest", &dest)],
-                    ),
-                    None => self.i18n.t_args("browser.send_summary", &[("what", &what), ("dest", &dest)]),
-                };
-                let can_send = self.at.is_destination() && !self.offline;
-                let in_other = !self.at.is_destination();
-                let left = Button::new("br-new-folder", self.i18n.t("browser.new_folder"))
-                    .size(Size::Sm)
-                    .outlined()
-                    .disabled(in_other)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Location::Dir(p) = this.at.clone() {
-                            this.start_new_folder(p, true, window, cx);
-                        }
-                    }));
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_4()
-                        .py_2()
-                        .border_t_1()
-                        .border_color(c.border)
-                        .child(left)
-                        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(c.muted).child(
-                            SharedString::from(if in_other {
-                                self.i18n.t("browser.no_dest_here").to_owned()
-                            } else {
-                                summary
-                            }),
-                        ))
-                        .child(
-                            Button::new("br-cancel", self.i18n.t("browser.cancel"))
-                                .size(Size::Sm)
-                                .outlined()
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::Cancel))),
-                        )
-                        .child(
-                            Button::new("br-send", self.i18n.t("browser.send_here"))
-                                .size(Size::Sm)
-                                .disabled(!can_send)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(dest) = this.destination() {
-                                        let dest_dir = dest.to_owned();
-                                        cx.emit(BrowserEvent::Send { dest_dir });
-                                    }
-                                })),
-                        ),
-                )
-            }
+            BrowserMode::Destination { what, bytes, sync } => Some(self.dest_bar(&what, bytes, sync, cx)),
         };
 
         div()

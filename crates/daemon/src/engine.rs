@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,16 +22,15 @@ use ferry_core::discovery::{self, ConnectError, Connected, scan};
 use ferry_core::firewall::{self, AllowResult};
 use ferry_core::i18n::I18n;
 use ferry_core::ipc::{
-    Action, BatchView, CommandError, DOWNLOADS_IN_SNAPSHOT, DaemonToUi, DeviceSetting, DeviceView,
-    FINISHED_IN_SNAPSHOT, ItemProgress, LibraryOp, MAX_PUSH_PER_SEC, Outcome, PhoneOp, ProgressDelta,
-    QUEUED_IN_SNAPSHOT, QueueOp, Restore, SCAN_MIN_INTERVAL_SECS, SettingsOp, SettingsView, Snapshot,
+    Action, BatchView, CommandError, DaemonToUi, DeviceSetting, DeviceView, FINISHED_IN_SNAPSHOT, ItemProgress,
+    LibraryOp, MAX_PUSH_PER_SEC, Outcome, PhoneOp, ProgressDelta, QUEUED_IN_SNAPSHOT, QueueOp, Restore,
+    SCAN_MIN_INTERVAL_SECS, SettingsOp, SettingsView, Snapshot, SyncOp,
 };
 use ferry_core::pairing::{self, Identity, PairError, Tokens};
 use ferry_core::protocol::{DirListing, Info, LibraryItem, Secret, feature};
 use ferry_core::queue::state::PauseReason;
-use ferry_core::queue::store::{DownloadItem, NewDownload, UploadItem};
-use ferry_core::queue::{BatchId, DownloadState, ItemId, QueueStore, UploadState, now_ms, plan_batch};
-use ferry_core::transfer::download;
+use ferry_core::queue::store::UploadItem;
+use ferry_core::queue::{BatchId, DownloadState, ItemId, QueueStore, UploadState, now_ms};
 use ferry_core::transfer::{
     Command, ItemAction, Link, LinkSender, RunnerConfig, RunnerHandle, SharedStore, TransferEvent, UploadRunner,
     link_channel,
@@ -41,6 +40,10 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 mod export;
+mod queue_add;
+mod sync;
+
+use queue_add::{add_downloads, add_files, cap_downloads};
 
 use crate::ipc_server::Outbox;
 use crate::notify::Notice;
@@ -69,6 +72,8 @@ pub struct EngineConfig {
     pub autostart_error: Option<String>,
     /// Thư mục tạm của Cắt / Sao chép sang máy tính (W-10): `<data_dir>/clipboard`, mỗi lần một thư mục con.
     pub export_dir: PathBuf,
+    /// Sổ đồng bộ thư mục (W-14): `<data_dir>/sync`.
+    pub sync_dir: PathBuf,
     pub clipboard: crate::clipboard::Clipboard,
 }
 
@@ -83,6 +88,7 @@ pub enum Op {
     Phone(PhoneOp),
     Library(LibraryOp),
     Settings(SettingsOp),
+    Sync(SyncOp),
 }
 
 pub enum Input {
@@ -233,6 +239,7 @@ enum Internal {
     },
     /// Cắt / Sao chép sang máy tính (W-10, `engine/export.rs`).
     Export(export::ExportMsg),
+    Sync(sync::SyncMsg),
     /// `GET /dirs` xong (`LibraryOp::Dirs`) ⇒ bộ đệm; `None` = thư mục không còn (`404`).
     Listed {
         device: DeviceId,
@@ -313,6 +320,8 @@ struct Engine {
     export: Option<export::ExportJob>,
     export_seq: u64,
     export_base: PathBuf,
+    sync: sync::SyncJobs,
+    sync_dir: PathBuf,
     clipboard: crate::clipboard::Clipboard,
     /// Khôi phục cửa sổ (`ferry_core::view`): trạng thái UI gửi lần cuối + thư mục / thư viện đã đọc từ điện thoại. Chỉ
     /// trong RAM; daemon thoát thì mất.
@@ -384,6 +393,8 @@ impl Engine {
             export: None,
             export_seq: 0,
             export_base: cfg.export_dir,
+            sync: sync::SyncJobs::default(),
+            sync_dir: cfg.sync_dir,
             clipboard: cfg.clipboard,
             view: None,
             dir_cache: DirCache::default(),
@@ -494,6 +505,7 @@ impl Engine {
             Op::Phone(op) => self.on_phone(&outbox, req, op),
             Op::Library(op) => self.on_library(&outbox, req, op),
             Op::Settings(op) => self.on_settings(&outbox, req, op),
+            Op::Sync(op) => Some(self.on_sync(op)),
         };
         // `None` ⇒ task con trả lời sau.
         if let Some(r) = reply {
@@ -1297,6 +1309,7 @@ impl Engine {
                 reply_to(&outbox, req, Ok(Outcome::Done));
             }
             Internal::Export(msg) => self.on_export(msg),
+            Internal::Sync(msg) => self.on_sync_msg(msg),
             Internal::Listed { device, path, listing } => {
                 // Máy vừa bị Quên trong lúc đọc ⇒ không nhận lại.
                 if self.devices.get(&device).is_none() {
@@ -1526,6 +1539,7 @@ impl Engine {
                 .then(|| self.firewall.hint());
         snapshot.export = self.export_view();
         snapshot.update = self.update.clone();
+        snapshot.syncs = self.sync_views();
         snapshot
     }
 
@@ -1712,83 +1726,8 @@ fn snapshot_parts(
         mdns_firewall: None,
         export: None,
         update: Default::default(),
+        syncs: Vec::new(),
     }
-}
-
-/// Mục tải về chưa xong (đầu hàng trước) + xong mới nhất, tối đa [`DOWNLOADS_IN_SNAPSHOT`], xếp theo `id`.
-fn cap_downloads(all: Vec<DownloadItem>) -> (Vec<DownloadItem>, u64) {
-    let total = all.len();
-    let (mut live, mut finished): (Vec<DownloadItem>, Vec<DownloadItem>) =
-        all.into_iter().partition(|d| !d.state.is_terminal());
-    live.sort_by_key(|d| d.id);
-    live.truncate(DOWNLOADS_IN_SNAPSHOT);
-    finished.sort_by_key(|d| std::cmp::Reverse((d.updated, d.id)));
-    finished.truncate(DOWNLOADS_IN_SNAPSHOT - live.len());
-    let mut out = live;
-    out.extend(finished);
-    out.sort_by_key(|d| d.id);
-    let omitted = (total - out.len()) as u64;
-    (out, omitted)
-}
-
-/// Xếp `remote_ids` (theo `list` mới nhất) vào hàng tải về của `device`. Mục cùng `remoteId` đang có trong hàng (chưa
-/// xong) bỏ qua; mục đã xong / lỗi / huỷ thì tải lại (người dùng bấm lần nữa).
-fn add_downloads(
-    store: &SharedStore,
-    device: &DeviceId,
-    items: &[ferry_core::protocol::LibraryItem],
-    remote_ids: &[String],
-    download_dir: &Path,
-) -> Result<Outcome, CommandError> {
-    let mut store = lock(store);
-    let queued: HashSet<String> = store
-        .downloads()
-        .map_err(internal)?
-        .into_iter()
-        .filter(|d| d.device_id == *device && !d.state.is_terminal())
-        .map(|d| d.remote_id)
-        .collect();
-    let (mut added, mut already_queued, mut missing) = (0, 0, 0);
-    let mut seen = HashSet::new();
-    let now = now_ms();
-    for rid in remote_ids {
-        if !seen.insert(rid.as_str()) || queued.contains(rid) {
-            already_queued += 1;
-            continue;
-        }
-        let Some(item) = items.iter().find(|i| i.id == *rid) else {
-            missing += 1;
-            continue;
-        };
-        let d = NewDownload {
-            remote_id: item.id.clone(),
-            name: item.name.clone(),
-            remote_dir: item.dir.clone(),
-            size: item.size,
-            dest: download::default_dest(download_dir, &item.name),
-        };
-        store.add_download(device, &d, now).map_err(internal)?;
-        added += 1;
-    }
-    Ok(Outcome::DownloadsAdded { added, already_queued, missing })
-}
-
-fn add_files(
-    store: &SharedStore,
-    device: &DeviceId,
-    paths: &[PathBuf],
-    dest_dir: &str,
-) -> Result<Outcome, CommandError> {
-    let plan = plan_batch(paths, dest_dir).map_err(|_| CommandError::InvalidInput)?;
-    let (files, unreadable) = (plan.files.len() as u64, plan.unreadable as u64);
-    let batch = if plan.files.is_empty() {
-        None
-    } else {
-        let (batch, _) = lock(store).add_batch(device, &plan, now_ms()).map_err(internal)?;
-        log::info!("engine: queued {files} file(s) for {device}");
-        Some(batch)
-    };
-    Ok(Outcome::Added { batch, files, unreadable })
 }
 
 /// `GET /info` bằng client kèm token của máy Online ⇒ [`Internal::InfoRefreshed`]. Lỗi mạng bỏ qua: lệnh đang chạy cùng
@@ -1883,8 +1822,11 @@ mod tests {
 
     use ferry_core::config::PairedDevice;
     use ferry_core::i18n::Language;
+    use ferry_core::ipc::DOWNLOADS_IN_SNAPSHOT;
     use ferry_core::ipc::{ExportEntry, ExportState, UpdateView};
     use ferry_core::pairing::MemoryKeyring;
+    use ferry_core::queue::store::NewDownload;
+    use std::path::Path;
 
     use super::fake_phone::{self, FakePhone};
     use super::*;
@@ -1954,6 +1896,7 @@ mod tests {
             autostart: |_| Ok(()),
             autostart_error: None,
             export_dir: dir.join("clipboard"),
+            sync_dir: dir.join("sync"),
             clipboard: crate::clipboard::Clipboard { set_files: fake_clipboard_set, clear: || {} },
         };
         let engine = spawn(&tokio::runtime::Handle::current(), cfg, sinks);
@@ -2376,6 +2319,82 @@ mod tests {
         let mv = LibraryOp::Move { device: dev, path: "Movies".into(), dir: "Movies".into() };
         let (_rx, out) = call(&rig.engine, &outbox, rx, 12, mv).await;
         assert_eq!(out, Outcome::Failed { error: CommandError::InvalidInput });
+        rig.engine.shutdown();
+    }
+
+    /// W-14: lượt đầu gửi cả cây; sửa một tệp (cùng cỡ, mtime mới) + xoá một tệp trên máy ⇒ lượt sau xoá bản cũ rồi gửi
+    /// lại, xoá tệp đã xoá; tệp người dùng tự đặt trên điện thoại không bị đụng.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sync_folder_mirrors_changes() {
+        use ferry_core::ipc::{SyncOp, SyncState};
+        async fn call(
+            engine: &EngineHandle,
+            outbox: &Outbox,
+            rx: OutboxReceiver,
+            req: u64,
+            op: SyncOp,
+        ) -> (OutboxReceiver, Outcome) {
+            engine.send(Input::Request { outbox: outbox.clone(), req, op: Op::Sync(op) });
+            let (rx, got) = collect(rx, move |m| matches!(m, DaemonToUi::Reply { req: r, .. } if *r == req)).await;
+            let DaemonToUi::Reply { outcome, .. } = got.last().unwrap().1.clone() else { unreachable!() };
+            (rx, outcome)
+        }
+        fn finished(m: &DaemonToUi) -> Option<(String, SyncState)> {
+            let DaemonToUi::Snapshot(s) = m else { return None };
+            let v = s.syncs.first()?;
+            matches!(v.state, SyncState::Done { .. } | SyncState::Failed { .. })
+                .then(|| (v.id.clone(), v.state.clone()))
+        }
+        async fn phone_has(phone: &FakePhone, want: impl Fn(&[fake_phone::StoredFile]) -> bool) {
+            for _ in 0..100 {
+                if want(&phone.files()) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let keys: Vec<_> = phone.files().iter().map(|f| f.path_key()).collect();
+            panic!("phone never reached the state: {keys:?}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("src").join("Music");
+        std::fs::create_dir_all(music.join("sub")).unwrap();
+        std::fs::write(music.join("a.mp4"), vec![1u8; 3000]).unwrap();
+        std::fs::write(music.join("sub/b.mp4"), vec![2u8; 2000]).unwrap();
+        let phone = FakePhone::start().await;
+        phone.add_file("mine.jpg", Some("Download/Music"), vec![9; 100]);
+        phone.set_features(&["dirs", "browse", "edit"]);
+        std::fs::create_dir_all(tmp.path().join("daemon")).unwrap();
+        let rig = start(&tmp.path().join("daemon"), &phone, None).await;
+        let (outbox, rx) = Outbox::new();
+        rig.engine.send(Input::Subscribe { conn: 1, outbox: outbox.clone() });
+        let (rx, _) = collect(rx, is_online).await;
+        let add = SyncOp::Add { device: device(), local: music.clone(), dest_dir: "Download".into() };
+        let (rx, out) = call(&rig.engine, &outbox, rx, 1, add.clone()).await;
+        assert_eq!(out, Outcome::Done);
+        let (rx, got) = collect(rx, |m| finished(m).is_some()).await;
+        let (id, state) = finished(&got.last().unwrap().1).unwrap();
+        assert!(matches!(state, SyncState::Done { queued: 2, removed: 0, .. }), "{state:?}");
+        phone_has(&phone, |f| f.len() == 3).await;
+        let (rx, out) = call(&rig.engine, &outbox, rx, 2, add).await;
+        assert_eq!(out, Outcome::Failed { error: CommandError::Exists });
+
+        // Sửa `a.mp4` cùng cỡ (mtime mới), xoá `sub/b.mp4`.
+        std::fs::write(music.join("a.mp4"), vec![7u8; 3000]).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options().write(true).open(music.join("a.mp4")).unwrap().set_modified(later).unwrap();
+        std::fs::remove_file(music.join("sub/b.mp4")).unwrap();
+        let (rx, out) = call(&rig.engine, &outbox, rx, 3, SyncOp::Run { id }).await;
+        assert_eq!(out, Outcome::Done);
+        let again = |m: &DaemonToUi| finished(m).is_some_and(|(_, s)| !matches!(s, SyncState::Done { queued: 2, .. }));
+        let (_rx, got) = collect(rx, again).await;
+        let (_, state) = finished(&got.last().unwrap().1).unwrap();
+        assert!(matches!(state, SyncState::Done { queued: 1, replaced: 1, removed: 1, .. }), "{state:?}");
+        phone_has(&phone, |f| {
+            f.len() == 2
+                && f.iter().any(|x| x.name == "mine.jpg")
+                && f.iter().any(|x| x.name == "a.mp4" && x.data[0] == 7)
+        })
+        .await;
         rig.engine.shutdown();
     }
 

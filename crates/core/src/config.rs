@@ -35,6 +35,9 @@ pub struct Config {
     /// [`DEFAULT_THEME_PRESET`], khoá lạ ⇒ UI về mặc định. Dùng [`Config::theme_preset`].
     #[serde(skip_serializing_if = "String::is_empty")]
     pub theme_preset: String,
+    /// W-14: cặp thư mục đồng bộ máy → điện thoại (ferry-gd2_03).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sync_folders: Vec<crate::sync::SyncFolder>,
 }
 
 /// Nền giao diện (`"theme": "light" | "dark" | "system"`), độc lập với bảng màu.

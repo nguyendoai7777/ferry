@@ -74,6 +74,8 @@ pub enum PageState {
         device: DeviceId,
     },
     Settings,
+    /// Đồng bộ thư mục (W-14).
+    Sync,
     /// Thêm điện thoại, mở từ trang Gửi (`fromDevices = false`) hoặc Danh sách thiết bị. Bước PIN không giữ (như hộp
     /// thoại): mở lại thì về bước dò.
     AddPhone {

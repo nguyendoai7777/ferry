@@ -36,15 +36,18 @@ pub enum NavItem {
     Send,
     /// Danh sách thiết bị: điện thoại đã ghép, ghép lại / đổi tên / xoá, duyệt tệp trên máy (4.3).
     Devices,
+    /// Đồng bộ thư mục máy → điện thoại (W-14).
+    Sync,
 }
 
 impl NavItem {
-    pub const ALL: [NavItem; 2] = [NavItem::Send, NavItem::Devices];
+    pub const ALL: [NavItem; 3] = [NavItem::Send, NavItem::Devices, NavItem::Sync];
 
     pub fn icon(self) -> FerryIcon {
         match self {
             NavItem::Send => FerryIcon::Send,
             NavItem::Devices => FerryIcon::Phone,
+            NavItem::Sync => FerryIcon::FolderSync,
         }
     }
 
@@ -52,6 +55,7 @@ impl NavItem {
         match self {
             NavItem::Send => "nav.send",
             NavItem::Devices => "nav.devices",
+            NavItem::Sync => "nav.sync",
         }
     }
 }

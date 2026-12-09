@@ -14,6 +14,7 @@ pub(super) enum Route {
     Devices,
     Library(DeviceId),
     Settings,
+    Sync,
 }
 
 impl Route {
@@ -23,6 +24,7 @@ impl Route {
             Route::Devices => PageState::Devices,
             Route::Library(device) => PageState::Library { device: device.clone() },
             Route::Settings => PageState::Settings,
+            Route::Sync => PageState::Sync,
         }
     }
 
@@ -32,6 +34,7 @@ impl Route {
             PageState::Devices => Some(Route::Devices),
             PageState::Library { device } => Some(Route::Library(device.clone())),
             PageState::Settings => Some(Route::Settings),
+            PageState::Sync => Some(Route::Sync),
             PageState::Browse | PageState::AddPhone { .. } => None,
         }
     }

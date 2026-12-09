@@ -110,6 +110,7 @@ fn main() -> ExitCode {
             autostart: autostart::apply,
             autostart_error,
             export_dir: export_dir.clone(),
+            sync_dir: data_dir.join(ferry_core::sync::DIR_NAME),
             clipboard: clipboard::Clipboard::OS,
         };
         let sinks = Sinks {

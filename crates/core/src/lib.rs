@@ -18,6 +18,7 @@ pub mod pairing;
 pub mod paths;
 pub mod protocol;
 pub mod queue;
+pub mod sync;
 pub mod transfer;
 pub mod view;
 

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use ferry_core::device::{DeviceId, DeviceState};
 use ferry_core::i18n::I18n;
-use ferry_core::ipc::{Action, CommandError, Outcome, PhoneOp, QueueOp, UpdateView};
+use ferry_core::ipc::{Action, CommandError, Outcome, PhoneOp, QueueOp};
 use ferry_core::queue::BatchId;
 use ferry_core::view::{BrowserState, PageState, TRAY_MAX, ViewState, WindowState};
 use materiant::button::{Button, Size};
@@ -40,11 +40,14 @@ use super::phone_library::PhoneLibrary;
 use super::queue_list::{self, RowCommand, RowKind, queue_list};
 use super::send_tray::{self, TrayEntry, lacks_dirs, send_tray};
 use super::settings::{SettingsEvent, SettingsPage};
-use super::side_nav::{self, Active, NavItem, SideNav, UpdateRow};
+use super::side_nav::{self, Active, NavItem};
+use super::sync_page::SyncPage;
 use crate::fmt;
 use crate::model::{Model, ModelEvent};
 
+mod nav;
 mod route;
+mod sync;
 use route::{Route, plan_restore, window_state};
 
 enum Page {
@@ -75,13 +78,22 @@ enum Page {
         view: Entity<SettingsPage>,
         _sub: Subscription,
     },
+    /// Đồng bộ thư mục (W-14, mục cột trái).
+    Sync {
+        view: Entity<SyncPage>,
+        _sub: Subscription,
+    },
+    /// Chọn chỗ đặt thư mục đồng bộ trên điện thoại — luồng tạm của trang Đồng bộ, không vào lịch sử.
+    SyncDest {
+        browser: Entity<PhoneBrowser>,
+        _sub: Subscription,
+    },
 }
 
 /// Trần lịch sử Lùi.
 const HISTORY_MAX: usize = ferry_core::view::HISTORY_MAX;
 /// Gộp các lần đổi (cuộn, dời cửa sổ…) thành một lần gửi `SaveView`.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
-
 
 impl Page {
     fn route(&self) -> Option<Route> {
@@ -90,13 +102,15 @@ impl Page {
             Page::Devices { .. } => Some(Route::Devices),
             Page::Library { device, .. } => Some(Route::Library(device.clone())),
             Page::Settings { .. } => Some(Route::Settings),
-            Page::Browse { .. } | Page::AddPhone { .. } => None,
+            Page::Sync { .. } => Some(Route::Sync),
+            Page::Browse { .. } | Page::AddPhone { .. } | Page::SyncDest { .. } => None,
         }
     }
 
     fn to_state(&self) -> PageState {
         match self {
             Page::Browse { .. } => PageState::Browse,
+            Page::SyncDest { .. } => PageState::Sync,
             Page::AddPhone { origin, .. } => PageState::AddPhone { from_devices: *origin == NavItem::Devices },
             page => page.route().map_or(PageState::Main, |r| r.to_state()),
         }
@@ -108,6 +122,7 @@ impl Page {
             Page::AddPhone { origin, .. } => Active::Item(*origin),
             Page::Devices { .. } | Page::Library { .. } => Active::Item(NavItem::Devices),
             Page::Settings { .. } => Active::Settings,
+            Page::Sync { .. } | Page::SyncDest { .. } => Active::Item(NavItem::Sync),
         }
     }
 }
@@ -189,6 +204,7 @@ impl MainWindow {
             PageState::Devices => self.open_devices(window, cx),
             PageState::Library { device } => self.open_library(device, browser, window, cx),
             PageState::Settings => self.open_settings(window, cx),
+            PageState::Sync => self.open_sync(window, cx),
             PageState::AddPhone { from_devices } => {
                 let origin = if from_devices { NavItem::Devices } else { NavItem::Send };
                 self.open_add_phone(None, origin, window, cx);
@@ -277,6 +293,7 @@ impl MainWindow {
             Route::Devices => self.open_devices(window, cx),
             Route::Library(device) => self.open_library(device, None, window, cx),
             Route::Settings => self.open_settings(window, cx),
+            Route::Sync => self.open_sync(window, cx),
         }
         self.going_back = false;
         cx.notify();
@@ -285,13 +302,17 @@ impl MainWindow {
     /// Mục của cột trái.
     fn navigate(&mut self, item: NavItem, window: &mut Window, cx: &mut Context<Self>) {
         if self.page.active() == Active::Item(item)
-            && !matches!(self.page, Page::Browse { .. } | Page::AddPhone { .. } | Page::Library { .. })
+            && !matches!(
+                self.page,
+                Page::Browse { .. } | Page::AddPhone { .. } | Page::Library { .. } | Page::SyncDest { .. }
+            )
         {
             return;
         }
         match item {
             NavItem::Send => self.back_to_main(window, cx),
             NavItem::Devices => self.open_devices(window, cx),
+            NavItem::Sync => self.open_sync(window, cx),
         }
     }
 
@@ -470,6 +491,7 @@ impl MainWindow {
             }
             match origin {
                 NavItem::Devices => this.open_devices(window, cx),
+                NavItem::Sync => this.open_sync(window, cx),
                 NavItem::Send => this.back_to_main(window, cx),
             }
         });
@@ -546,6 +568,7 @@ impl MainWindow {
         let mode = BrowserMode::Destination {
             what: send_tray::summary(&self.i18n, &self.tray),
             bytes: send_tray::known_size(&self.tray),
+            sync: false,
         };
         let (model, i18n) = (self.model.clone(), self.i18n.clone());
         let browser = cx.new(|cx| PhoneBrowser::new(model, i18n, device, mode, start, window, cx));
@@ -622,46 +645,6 @@ impl MainWindow {
             .child(div().font_weight(cx.theme().title_weight()).child(self.t("main.no_phone")))
             .child(div().text_sm().text_color(muted).child(self.t("main.no_phone_hint")))
             .into_any_element()
-    }
-
-    /// Cột trái. Vùng kéo cửa sổ của đầu cột nằm ở [`Render::render`] (dải sau cột), không trong cột.
-    fn render_nav(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (w1, w2) = (cx.weak_entity(), cx.weak_entity());
-        SideNav::new(
-            self.t("app.name"),
-            self.page.active(),
-            NavItem::ALL.iter().map(|item| self.t(item.label_key())).collect(),
-            self.t("nav.settings"),
-            move |item, window, cx| {
-                let _ = w1.update(cx, |this, cx| this.navigate(item, window, cx));
-            },
-            move |window, cx| {
-                let _ = w2.update(cx, |this, cx| this.open_settings(window, cx));
-            },
-        )
-        .update(self.update_row(cx))
-        .into_any_element()
-    }
-
-    /// ferry-gd2_01: hàng "Cập nhật lên v<x>" trên Cài đặt ở đáy cột trái khi có bản mới (đang tải: %, lỗi: thử lại).
-    fn update_row(&self, cx: &mut Context<Self>) -> Option<UpdateRow> {
-        let view = self.model.read(cx).snapshot.update.clone();
-        let version = view.version()?.to_owned();
-        let label = match &view {
-            UpdateView::Downloading { percent, .. } => {
-                self.i18n.t_args("update.downloading", &[("percent", &percent.to_string())])
-            }
-            UpdateView::Installing { .. } => self.i18n.t("update.installing").to_owned(),
-            UpdateView::Failed { .. } => self.i18n.t("update.failed").to_owned(),
-            _ => self.i18n.t_args("update.nav", &[("version", &version)]),
-        };
-        let idle = matches!(view, UpdateView::Available { .. } | UpdateView::Failed { .. });
-        let model = self.model.clone();
-        Some(UpdateRow {
-            label: label.into(),
-            shortcut: idle.then(|| crate::update::shortcut_label().into()),
-            on_click: Rc::new(move |_, cx| model.update(cx, |m, _| m.install_update())),
-        })
     }
 
     /// Trang Gửi: đầu thiết bị + vùng thả + khay chờ + hàng đợi.
@@ -875,6 +858,8 @@ impl Render for MainWindow {
             Page::Library { library, .. } => library.clone().into_any_element(),
             Page::AddPhone { view, .. } => view.clone().into_any_element(),
             Page::Settings { view, .. } => view.clone().into_any_element(),
+            Page::Sync { view, .. } => view.clone().into_any_element(),
+            Page::SyncDest { browser, .. } => browser.clone().into_any_element(),
         };
         // Vùng kéo cửa sổ của đầu cột trái: dải phủ sau cột (như Groovex), mục bấm được nằm dưới dải nên không bị che.
         let nav = div()
@@ -933,4 +918,3 @@ impl Render for MainWindow {
             .children(crate::platform::resize_edges::overlay(window))
     }
 }
-

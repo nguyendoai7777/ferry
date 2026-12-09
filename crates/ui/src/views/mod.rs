@@ -18,3 +18,4 @@ pub mod send_tray;
 pub mod settings;
 /// Cột điều hướng trái (theo Groovex).
 pub mod side_nav;
+pub mod sync_page;
