@@ -39,6 +39,8 @@ Làn song song sau 01: {02 → 04, 05 → 06} và 03 chạy song song (khác t�
 | Task | Việc | Phụ thuộc | Model |
 | --- | --- | --- | --- |
 | `gd2_01` `auto-update` | tự cập nhật như fastcast (crate chung `materiant/updater`, server `cloud` app `ferry`): daemon soát / tải / cài, mục khay + hàng cột trái + Cmd/Ctrl+D, hộp "Có gì mới", tệp `.app.zip` / `_setup.exe /UPDATE` | gd1_14 | opus |
+| `gd2_02` `drop-anywhere` | thả tệp / thư mục vào bất kỳ trang nào ⇒ về trang Gửi tệp, vào khay chờ (thư viện điện thoại vẫn gửi thẳng vào thư mục đang mở) | gd1_08 | sonnet |
+| `gd2_03` `sync-folder` | trang Đồng bộ thư mục (W-14): cặp thư mục máy ↔ thư mục điện thoại, nút Đồng bộ quét khác biệt ⇒ gửi tệp mới / đã sửa, xoá trên điện thoại tệp đã xoá ở máy | gd2_02 | opus |
 
 ## Ngoài GĐ1
 

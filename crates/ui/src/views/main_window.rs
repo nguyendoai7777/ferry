@@ -23,8 +23,7 @@ use materiant::button::{Button, Size};
 use materiant::gpui_kit::prelude::*;
 use materiant::gpui_kit::{
     AnyElement, App, AppContext, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, PathPromptOptions, Render, SharedString, Subscription, Task, WeakEntity, Window, WindowBounds, div,
-    px,
+    KeyDownEvent, PathPromptOptions, Render, SharedString, Subscription, Task, WeakEntity, Window, div, px,
 };
 use materiant::list::VirtualListHandle;
 use materiant::theme::ActiveTheme;
@@ -44,6 +43,9 @@ use super::settings::{SettingsEvent, SettingsPage};
 use super::side_nav::{self, Active, NavItem, SideNav, UpdateRow};
 use crate::fmt;
 use crate::model::{Model, ModelEvent};
+
+mod route;
+use route::{Route, plan_restore, window_state};
 
 enum Page {
     Main,
@@ -75,73 +77,11 @@ enum Page {
     },
 }
 
-/// Trang ghi được vào lịch sử Lùi (như lịch sử của trình duyệt). Luồng tạm (chọn nơi gửi, Thêm điện thoại) không vào
-/// lịch sử: xong / huỷ là về trang trước nó.
-#[derive(Clone, Debug, PartialEq)]
-enum Route {
-    Main,
-    Devices,
-    Library(DeviceId),
-    Settings,
-}
-
 /// Trần lịch sử Lùi.
 const HISTORY_MAX: usize = ferry_core::view::HISTORY_MAX;
 /// Gộp các lần đổi (cuộn, dời cửa sổ…) thành một lần gửi `SaveView`.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
-impl Route {
-    fn to_state(&self) -> PageState {
-        match self {
-            Route::Main => PageState::Main,
-            Route::Devices => PageState::Devices,
-            Route::Library(device) => PageState::Library { device: device.clone() },
-            Route::Settings => PageState::Settings,
-        }
-    }
-
-    fn from_state(p: &PageState) -> Option<Route> {
-        match p {
-            PageState::Main => Some(Route::Main),
-            PageState::Devices => Some(Route::Devices),
-            PageState::Library { device } => Some(Route::Library(device.clone())),
-            PageState::Settings => Some(Route::Settings),
-            PageState::Browse | PageState::AddPhone { .. } => None,
-        }
-    }
-}
-
-/// Trang mở lại + lịch sử Lùi: thư viện của máy không còn ghép ⇒ Danh sách thiết bị (và bỏ khỏi lịch sử); bước chọn
-/// nơi gửi chỉ mở lại khi `can_browse` (còn khay chờ, đúng máy đang chọn), không thì trang Gửi.
-fn plan_restore(view: &ViewState, paired: &HashSet<DeviceId>, can_browse: bool) -> (PageState, Vec<Route>) {
-    let usable = |p: &PageState| !matches!(p, PageState::Library { device } if !paired.contains(device));
-    let mut page = if usable(&view.page) { view.page.clone() } else { PageState::Devices };
-    if page == PageState::Browse && !can_browse {
-        page = PageState::Main;
-    }
-    let mut history: Vec<Route> = view.history.iter().filter(|p| usable(p)).filter_map(Route::from_state).collect();
-    history.dedup();
-    let current = Route::from_state(&page);
-    while current.is_some() && history.last() == current.as_ref() {
-        history.pop();
-    }
-    (page, history)
-}
-
-/// Khung cửa sổ hiện tại (phóng to ⇒ khung khi khôi phục). Wayland không cho biết / đặt vị trí: chỉ cỡ có nghĩa.
-pub fn window_state(window: &Window) -> WindowState {
-    let (b, maximized) = match window.window_bounds() {
-        WindowBounds::Windowed(b) => (b, false),
-        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
-    };
-    WindowState {
-        x: b.origin.x.into(),
-        y: b.origin.y.into(),
-        width: b.size.width.into(),
-        height: b.size.height.into(),
-        maximized,
-    }
-}
 
 impl Page {
     fn route(&self) -> Option<Route> {
@@ -543,6 +483,15 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Thả tệp / thư mục vào bất kỳ chỗ nào của cửa sổ ⇒ về trang Gửi, vào khay chờ (08/12/2026). Thư viện điện thoại
+    /// tự nhận phần thả vào nó (gửi thẳng vào thư mục đang mở, PROTOCOL 4.6) nên không tới đây.
+    fn drop_anywhere(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.page, Page::Main) {
+            self.back_to_main(window, cx);
+        }
+        self.add_paths(paths.paths(), cx);
+    }
+
     pub fn add_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         if send_tray::add_paths(&mut self.tray, paths) > 0 {
             cx.notify();
@@ -902,13 +851,6 @@ impl MainWindow {
                     let _ = w_paste.update(cx, |this, cx| this.paste(cx));
                 }
             })
-            .on_drop({
-                let w = cx.weak_entity();
-                move |paths: &ExternalPaths, _, cx| {
-                    let paths = paths.paths().to_vec();
-                    let _ = w.update(cx, |this, cx| this.add_paths(&paths, cx));
-                }
-            })
             .child(header)
             .child(zone)
             .children(tray)
@@ -963,6 +905,7 @@ impl Render for MainWindow {
             .flex()
             .bg(c.surface)
             .text_color(c.text)
+            .on_drop(cx.listener(Self::drop_anywhere))
             .font_family(cx.theme().font_family())
             .text_size(cx.theme().font_size())
             .child(nav)
@@ -990,50 +933,4 @@ impl Render for MainWindow {
             .children(crate::platform::resize_edges::overlay(window))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dev(s: &str) -> DeviceId {
-        DeviceId(s.into())
-    }
-
-    #[test]
-    fn restore_keeps_pages_of_paired_phones() {
-        let paired = HashSet::from([dev("p")]);
-        let view = ViewState {
-            page: PageState::Library { device: dev("p") },
-            history: vec![PageState::Main, PageState::Settings, PageState::Devices],
-            ..ViewState::default()
-        };
-        let (page, history) = plan_restore(&view, &paired, false);
-        assert_eq!(page, PageState::Library { device: dev("p") });
-        assert_eq!(history, [Route::Main, Route::Settings, Route::Devices]);
-        for r in &history {
-            assert_eq!(Route::from_state(&r.to_state()).as_ref(), Some(r));
-        }
-    }
-
-    #[test]
-    fn forgotten_phone_falls_back_to_the_devices_page() {
-        let view = ViewState {
-            page: PageState::Library { device: dev("gone") },
-            history: vec![PageState::Main, PageState::Library { device: dev("gone") }, PageState::Devices],
-            ..ViewState::default()
-        };
-        let (page, history) = plan_restore(&view, &HashSet::new(), false);
-        assert_eq!(page, PageState::Devices);
-        // Lùi không về chính trang đang đứng, không về thư viện đã mất.
-        assert_eq!(history, [Route::Main]);
-    }
-
-    #[test]
-    fn choosing_a_destination_reopens_only_with_a_tray() {
-        let view = ViewState { page: PageState::Browse, history: vec![PageState::Main], ..ViewState::default() };
-        assert_eq!(plan_restore(&view, &HashSet::new(), true).0, PageState::Browse);
-        let (page, history) = plan_restore(&view, &HashSet::new(), false);
-        assert_eq!(page, PageState::Main);
-        assert!(history.is_empty());
-    }
-}
+

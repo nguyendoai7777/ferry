@@ -9,7 +9,7 @@
   "crates/core/tests/fake_phone/mod.rs": 1381,
   "crates/daemon/src/engine.rs": 1875,
   "crates/ui/src/views/add_phone.rs": 802,
-  "crates/ui/src/views/main_window.rs": 993,
+  "crates/ui/src/views/main_window.rs": 936,
   "crates/ui/src/views/phone_browser/edit.rs": 638,
   "crates/ui/src/views/phone_browser/mod.rs": 767,
   "crates/ui/src/views/queue_list.rs": 561
